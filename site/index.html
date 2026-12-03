@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pace Lights Installer</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.1.1/dist/web/install-button.js?module"></script>
+<style>
+  :root { --bg:#f6f8fb; --card:#fff; --text:#1b2430; --muted:#5b6675; --accent:#0b5cad; --border:#d9e0ea; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#10151c; --card:#18202a; --text:#e8edf3; --muted:#a3afbd; --accent:#5aa2f0; --border:#2a3544; } }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:16px; }
+  ol { padding-left:1.3em; margin:0; } li { margin:6px 0; }
+  .install { text-align:center; padding:28px 20px; }
+  esp-web-install-button button[slot="activate"] { font-size:1.15rem; padding:14px 28px; border-radius:10px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
+  .note { color:var(--muted); font-size:.95rem; }
+  code { background:var(--bg); padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Millard North Pace Lights</h1>
+  <p class="sub">Load the latest pace-light code onto the ESP32 from Chrome. Nothing to install.</p>
+
+  <div class="card">
+    <ol>
+      <li>Plug the ESP32 into this computer with a USB data cable.</li>
+      <li>Click <b>Install Pace Lights</b> below.</li>
+      <li>Pick the board's port in the pop-up (often "USB Serial", "CP210x" or "CH340") and click <b>Connect</b>.</li>
+      <li>Click <b>Install</b>. If asked to erase the device, choose <b>Erase</b> the first time.</li>
+      <li>Wait about a minute until it says the install is done.</li>
+    </ol>
+  </div>
+
+  <div class="card install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install Pace Lights</button>
+      <span slot="unsupported">This browser can't talk to USB boards. Use Chrome or Edge on a Windows, Mac or Chromebook computer.</span>
+      <span slot="not-allowed">This page must be opened over https.</span>
+    </esp-web-install-button>
+    <p class="note" id="ver"></p>
+  </div>
+
+  <div class="card note">
+    <b>Stuck on "Connecting"?</b> Hold the <b>BOOT</b> button on the board, click Install again, and let go when it starts writing.<br><br>
+    <b>No port in the list?</b> Try another USB cable (some only charge) or the other ESP32 board.<br><br>
+    After it finishes: unplug the board, power it, and join Wi-Fi <b>MN-PaceLights</b> on your phone. The control page is at <code>http://192.168.4.1</code>.
+  </div>
+</main>
+<script>
+  fetch('manifest.json').then(r => r.json()).then(m => {
+    document.getElementById('ver').textContent = 'Firmware build: ' + m.version;
+  }).catch(() => {});
+</script>
+</body>
+</html>
