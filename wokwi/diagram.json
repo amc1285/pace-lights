@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "author": "Millard North Swim & Dive",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-led-strip", "id": "lane1", "top": -160, "left": 180, "attrs": { "pixels": "100", "pixelSize": "2020" } },
+    { "type": "wokwi-led-strip", "id": "lane2", "top": -80, "left": 180, "attrs": { "pixels": "100", "pixelSize": "2020" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "lane1:DIN", "esp:16", "green", [] ],
+    [ "lane1:VDD", "esp:5V", "red", [] ],
+    [ "lane1:VSS", "esp:GND.1", "black", [] ],
+    [ "lane2:DIN", "esp:17", "blue", [] ],
+    [ "lane2:VDD", "esp:5V", "red", [] ],
+    [ "lane2:VSS", "esp:GND.1", "black", [] ]
+  ],
+  "dependencies": {}
+}
