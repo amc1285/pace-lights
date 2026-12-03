@@ -8,6 +8,12 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -65,3 +71,40 @@ jobs:
             PaceLights-update.bin - app only, flash at 0x10000 (only if a flasher app asks for it).
           files: out/*.bin
 
+
+      - name: Prepare the web installer page
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p public
+          cp site/index.html public/
+          cp out/PaceLights-full.bin public/
+          SHORT=$(echo "${{ github.sha }}" | cut -c1-7)
+          cat > public/manifest.json <<EOF
+          {
+            "name": "Millard North Pace Lights",
+            "version": "$(date -u +%Y-%m-%d) ($SHORT)",
+            "new_install_prompt_erase": true,
+            "builds": [
+              { "chipFamily": "ESP32", "parts": [ { "path": "PaceLights-full.bin", "offset": 0 } ] }
+            ]
+          }
+          EOF
+          cat public/manifest.json
+
+      - name: Upload installer page
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  pages:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish installer page
+        id: deploy
+        uses: actions/deploy-pages@v4
