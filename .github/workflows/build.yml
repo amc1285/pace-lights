@@ -1,0 +1,67 @@
+# Builds the PaceLights firmware into one file you can load from a phone.
+# Runs on every change, or by hand from the Actions tab ("Run workflow").
+name: Build firmware
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 support and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install FastLED ArduinoJson
+
+      - name: Build (ESP32 Dev Module)
+        run: |
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs \
+            --export-binaries --output-dir build \
+            PaceLights
+          ls -l build
+
+      - name: Name the files
+        run: |
+          mkdir out
+          cp build/PaceLights.ino.merged.bin out/PaceLights-full.bin
+          cp build/PaceLights.ino.bin out/PaceLights-update.bin
+
+      - name: Save build for download (Actions tab)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaceLights-firmware
+          path: out/
+
+      - name: Point the release tag at this build
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git tag -f latest
+          git push -f origin latest
+
+      - name: Publish to the "Latest firmware" release (easy phone download)
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest firmware
+          make_latest: true
+          body: |
+            Built from commit ${{ github.sha }}.
+            **PaceLights-full.bin** - use this one. Flash at address 0x0 (first time or any time).
+            PaceLights-update.bin - app only, flash at 0x10000 (only if a flasher app asks for it).
+          files: out/*.bin
+
