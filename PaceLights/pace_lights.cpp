@@ -1,0 +1,357 @@
+// Millard North pace lights - ESP32 controller
+//
+// The ESP32 makes its own Wi-Fi network. Join it on a phone and the control
+// page opens (or browse to http://192.168.4.1). The ESP32 keeps the pace
+// clock and drives the LED strips, so the lights stay on time even if the
+// phone locks or leaves the deck.
+//
+// Pace logic lives in pace_logic.h and matches the Lane Pacer Simulator exactly.
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <LittleFS.h>
+#include <ArduinoJson.h>
+#include <FastLED.h>
+#include "web_page.h"
+#include "pace_logic.h"
+
+// ---------------- hardware settings ----------------
+#define MAX_LANES 6
+#define MAX_LEDS_PER_LANE 1500   // 25 yd at 60 LEDs/m is 1372
+
+// Data pins for lanes 1-6. Each goes through the 74AHCT125 level shifter.
+#define PIN_L1 16
+#define PIN_L2 17
+#define PIN_L3 18
+#define PIN_L4 19
+#define PIN_L5 21
+#define PIN_L6 22
+
+const char *AP_SSID = "MN-PaceLights";
+const char *AP_PASS = "swimfast";  // change this (8+ characters)
+const float LEAD_IN = -5.0f;          // clock starts at -0:05
+const char *CONFIG_PATH = "/config.json";
+
+// Same swimmer colors as the control page
+const CRGB SWIMMER_COLORS[MAX_SWIMMERS] = {
+  CRGB(0x2b, 0xff, 0x5f), CRGB(0xff, 0x3b, 0x3b), CRGB(0xff, 0x3b, 0xd0), CRGB(0x38, 0xe8, 0xff),
+  CRGB(0x7c, 0xff, 0x3a), CRGB(0xff, 0x2d, 0x8f), CRGB(0x7a, 0x5c, 0xff), CRGB(0xff, 0xe2, 0x3a),
+  CRGB(0xff, 0x8a, 0x2b), CRGB(0xff, 0xff, 0xff)};
+
+// ---------------- configuration ----------------
+
+Lane lanes[MAX_LANES];
+uint8_t numLanes = 1;
+float lightLenYd = 2.0f;
+uint8_t brightness = 100;        // 0-255
+uint16_t ledsPerLane = 686;      // 30 LEDs/m x 22.86 m
+char colorOrder[4] = "GRB";
+String configJson;               // last saved config, served back to the page
+
+CRGB leds[MAX_LANES][MAX_LEDS_PER_LANE];
+
+// ---------------- pace clock ----------------
+bool running = false;
+float tBase = LEAD_IN;
+uint32_t msBase = 0;
+uint32_t testUntil = 0;
+uint32_t testStart = 0;
+
+float clockNow() {
+  return running ? tBase + (millis() - msBase) / 1000.0f : tBase;
+}
+
+// ---------------- LED drawing ----------------
+CRGB orderColor(CRGB c) {
+  // Strips are driven as RGB; remap here so the color order is a setting, not a rebuild.
+  uint8_t v[3] = {c.r, c.g, c.b};
+  uint8_t out[3];
+  for (int q = 0; q < 3; q++) {
+    char ch = colorOrder[q];
+    out[q] = ch == 'R' ? v[0] : ch == 'G' ? v[1] : v[2];
+  }
+  return CRGB(out[0], out[1], out[2]);
+}
+
+inline int ledIndex(const Lane &l, float yd) {
+  if (yd < 0) yd = 0;
+  if (yd > POOL_YD) yd = POOL_YD;
+  int idx = (int)lroundf(yd / POOL_YD * (ledsPerLane - 1));
+  return l.reverse ? ledsPerLane - 1 - idx : idx;
+}
+
+void setPx(int lane, int idx, CRGB c) {
+  if (idx < 0 || idx >= ledsPerLane) return;
+  leds[lane][idx] = orderColor(c);
+}
+
+// Light from yard a to yard b. Brightness fades from the lead edge (lead) back.
+void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead, bool fade) {
+  if (b < a) { float tmp = a; a = b; b = tmp; }
+  if (a < 0) a = 0;
+  if (b > POOL_YD) b = POOL_YD;
+  int ia = (int)ceilf(a / POOL_YD * (ledsPerLane - 1));
+  int ib = (int)floorf(b / POOL_YD * (ledsPerLane - 1));
+  float span = b - a > 0.01f ? b - a : 0.01f;
+  for (int q = ia; q <= ib; q++) {
+    float u = (float)q / (ledsPerLane - 1) * POOL_YD;
+    float alpha = fade ? 0.35f + 0.65f * (1.0f - fabsf(lead - u) / span) : 1.0f;
+    CRGB c = color;
+    c.nscale8_video((uint8_t)(constrain(alpha, 0.0f, 1.0f) * 255));
+    int idx = l.reverse ? ledsPerLane - 1 - q : q;
+    setPx(lane, idx, c);
+  }
+}
+
+void drawLane(int i, float t) {
+  fill_solid(leds[i], ledsPerLane, CRGB::Black);
+  if (i >= numLanes) return;
+  const Lane &l = lanes[i];
+  for (int k = l.swimmers - 1; k >= 0; k--) {  // swimmer 1 drawn last, on top
+    SwimState s = swimmerState(l, k, t);
+    CRGB color = SWIMMER_COLORS[k];
+    if (s.phase == SWIM) {
+      litRange(i, l, s.x - s.dir * lightLenYd, s.x, color, s.x, true);
+    } else if ((s.phase == READY || s.phase == REST) && s.wait <= 5.0f && fmodf(s.wait, 1.0f) > 0.5f) {
+      // 5-second countdown blink: a 1-yard block at the wall the swimmer leaves from
+      if (s.end < 1.0f) litRange(i, l, 0, 1, color, 0, false);
+      else litRange(i, l, POOL_YD - 1, POOL_YD, color, 0, false);
+    }
+  }
+}
+
+// Wiring test: first 10 LEDs red, next 10 green, next 10 blue (checks color
+// order), then a white dot runs from the start wall to the far wall (checks
+// direction and LED count).
+void drawTest() {
+  float f = fmodf((millis() - testStart) / 5000.0f, 1.0f);
+  for (int i = 0; i < MAX_LANES; i++) {
+    fill_solid(leds[i], ledsPerLane, CRGB::Black);
+    const Lane &l = lanes[i];
+    for (int q = 0; q < 30 && q < ledsPerLane; q++) {
+      CRGB c = q < 10 ? CRGB::Red : q < 20 ? CRGB::Green : CRGB::Blue;
+      setPx(i, q, c);  // at the strip's data-input end
+    }
+    litRange(i, l, f * POOL_YD - 1, f * POOL_YD, CRGB::White, f * POOL_YD, false);
+  }
+}
+
+// ---------------- config load / save ----------------
+void setDefaults() {
+  numLanes = 1;
+  for (int i = 0; i < MAX_LANES; i++) {
+    Lane &l = lanes[i];
+    memset(&l, 0, sizeof(Lane));
+    l.reps = 10; l.dist = 100; l.interval = 100; l.hold = 70;
+    l.spacing = 5; l.delay = 0; l.swimmers = 4; l.reverse = false;
+  }
+  configJson = "";
+}
+
+float numOr(JsonVariantConst v, float d) { return (v.is<float>() || v.is<int>()) ? v.as<float>() : d; }
+
+// Returns true if a setting that needs a restart (LED count) changed.
+bool applyConfig(const String &json, String &err) {
+  JsonDocument doc;
+  DeserializationError de = deserializeJson(doc, json);
+  if (de) { err = de.c_str(); return false; }
+  JsonArray arr = doc["lanes"].as<JsonArray>();
+  if (arr.isNull() || arr.size() == 0) { err = "no lanes"; return false; }
+
+  bool needRestart = false;
+  uint16_t newLeds = (uint16_t)constrain((int)numOr(doc["ledsPerLane"], ledsPerLane), 10, MAX_LEDS_PER_LANE);
+  if (newLeds != ledsPerLane) needRestart = true;
+  ledsPerLane = newLeds;
+  lightLenYd = constrain(numOr(doc["lightLen"], lightLenYd), 0.5f, 10.0f);
+  brightness = (uint8_t)constrain((int)numOr(doc["brightness"], brightness), 5, 255);
+  const char *co = doc["colorOrder"] | "GRB";
+  if (strlen(co) == 3) strncpy(colorOrder, co, 4);
+
+  numLanes = min((int)arr.size(), MAX_LANES);
+  for (int i = 0; i < numLanes; i++) {
+    JsonObject o = arr[i];
+    Lane &l = lanes[i];
+    memset(&l, 0, sizeof(Lane));
+    l.reps = o["reps"].isNull() ? -1 : (int)numOr(o["reps"], 10);
+    l.dist = max(25, (int)numOr(o["dist"], 100));
+    l.interval = max(1.0f, numOr(o["interval"], 100));
+    l.hold = max(1.0f, numOr(o["hold"], 70));
+    l.spacing = max(0.0f, numOr(o["spacing"], 5));
+    l.delay = max(0.0f, numOr(o["delay"], 0));
+    l.swimmers = (uint8_t)constrain((int)numOr(o["swimmers"], 1), 1, MAX_SWIMMERS);
+    l.reverse = o["reverse"] | false;
+    JsonObject ov = o["overrides"];
+    for (JsonPair p : ov) {
+      int k = atoi(p.key().c_str());
+      if (k >= 0 && k < MAX_SWIMMERS) l.overrides[k] = p.value().as<float>();
+    }
+    JsonObject sp = o["splits"];
+    for (JsonPair p : sp) {
+      int k = atoi(p.key().c_str());
+      if (k < 0 || k >= MAX_SWIMMERS) continue;
+      JsonArray a = p.value().as<JsonArray>();
+      int n = min((int)a.size(), MAX_SPLITS);
+      for (int j = 0; j < n; j++) l.splits[k][j] = a[j].as<float>();
+      l.nSplits[k] = n;
+    }
+  }
+  FastLED.setBrightness(brightness);
+  configJson = json;
+  return needRestart;
+}
+
+void loadConfig() {
+  setDefaults();
+  if (!LittleFS.exists(CONFIG_PATH)) return;
+  File f = LittleFS.open(CONFIG_PATH, "r");
+  String json = f.readString();
+  f.close();
+  String err;
+  applyConfig(json, err);
+}
+
+void saveConfig(const String &json) {
+  File f = LittleFS.open(CONFIG_PATH, "w");
+  f.print(json);
+  f.close();
+}
+
+// ---------------- web server ----------------
+WebServer server(80);
+DNSServer dns;
+
+void sendJson(const String &s, int code) {
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(code, "application/json", s);
+}
+
+String stateJson() {
+  String s = "{\"t\":";
+  s += String(clockNow(), 3);
+  s += ",\"running\":";
+  s += running ? "true" : "false";
+  s += ",\"testing\":";
+  s += millis() < testUntil ? "true" : "false";
+  s += ",\"device\":true}";
+  return s;
+}
+
+void setupRoutes() {
+  server.on("/", HTTP_GET, []() {
+    server.sendHeader("Content-Encoding", "gzip");
+    server.send_P(200, "text/html; charset=utf-8", (const char *)CONTROL_PAGE_GZ, CONTROL_PAGE_GZ_LEN);
+  });
+  server.on("/api/state", HTTP_GET, []() { sendJson(stateJson(), 200); });
+  server.on("/api/config", HTTP_GET, []() { sendJson(configJson.length() ? configJson : "{}", 200); });
+  server.on("/api/config", HTTP_POST, []() {
+    String body = server.arg("plain");
+    String err;
+    bool restart = applyConfig(body, err);
+    if (err.length()) { sendJson("{\"error\":\"" + err + "\"}", 400); return; }
+    saveConfig(body);
+    sendJson(restart ? "{\"ok\":true,\"restart\":true}" : "{\"ok\":true}", 200);
+    if (restart) { delay(300); ESP.restart(); }
+  });
+  server.on("/api/start", HTTP_POST, []() {
+    if (!running) { msBase = millis(); running = true; }
+    sendJson(stateJson(), 200);
+  });
+  server.on("/api/pause", HTTP_POST, []() {
+    if (running) { tBase = clockNow(); running = false; }
+    sendJson(stateJson(), 200);
+  });
+  server.on("/api/reset", HTTP_POST, []() {
+    running = false; tBase = LEAD_IN;
+    sendJson(stateJson(), 200);
+  });
+  server.on("/api/test", HTTP_POST, []() {
+    testStart = millis(); testUntil = millis() + 15000;
+    sendJson(stateJson(), 200);
+  });
+  // Captive portal: any other address goes to the control page.
+  server.onNotFound([]() {
+    server.sendHeader("Location", "http://192.168.4.1/", true);
+    server.send(302, "text/plain", "");
+  });
+}
+
+// ---------------- Wokwi simulator demo ----------------
+// Build with WOKWI_DEMO defined to run in the Wokwi online simulator: shorter
+// strips, a preset 2-lane workout, and the clock starts by itself.
+#ifdef WOKWI_DEMO
+const char *DEMO_CONFIG = "{\"lightLen\":2,\"brightness\":160,\"ledsPerLane\":100,\"colorOrder\":\"GRB\",\"lanes\":[{\"name\":\"State\",\"reps\":10,\"dist\":100,\"interval\":100,\"hold\":70,\"swimmers\":4,\"spacing\":5,\"delay\":0,\"overrides\":{\"2\":75},\"splits\":{}},{\"name\":\"Race 500\",\"reps\":1,\"dist\":500,\"interval\":480,\"hold\":330,\"swimmers\":2,\"spacing\":10,\"delay\":0,\"overrides\":{},\"splits\":{\"0\":[14.1,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.6,15.6,15.6,15.6,15.6,15.5,15.3,15.2,14.9]}}]}";
+
+void demoReport() {
+  static int lastSec = -999;
+  float t = clockNow();
+  int sec = (int)floorf(t);
+  if (sec == lastSec) return;
+  lastSec = sec;
+  Serial.printf("clock %s%d:%02d", t < 0 ? "-" : "", abs(sec) / 60, abs(sec) % 60);
+  for (int i = 0; i < numLanes; i++) {
+    SwimState s = swimmerState(lanes[i], 0, t);
+    const char *ph = s.phase == SWIM ? "swim" : s.phase == REST ? "rest" : s.phase == READY ? "ready" : "done";
+    if (s.phase == SWIM) Serial.printf(" | lane %d S1 %s at %.1f yd %s", i + 1, ph, s.x, s.dir > 0 ? "out" : "back");
+    else Serial.printf(" | lane %d S1 %s", i + 1, ph);
+  }
+  Serial.println();
+}
+#endif
+
+// ---------------- setup / loop ----------------
+void setup() {
+  Serial.begin(115200);
+  LittleFS.begin(true);  // formats on first boot
+  loadConfig();
+#ifdef WOKWI_DEMO
+  { String err; applyConfig(DEMO_CONFIG, err); }
+#endif
+
+  FastLED.addLeds<WS2812B, PIN_L1, RGB>(leds[0], ledsPerLane);
+  FastLED.addLeds<WS2812B, PIN_L2, RGB>(leds[1], ledsPerLane);
+  FastLED.addLeds<WS2812B, PIN_L3, RGB>(leds[2], ledsPerLane);
+  FastLED.addLeds<WS2812B, PIN_L4, RGB>(leds[3], ledsPerLane);
+  FastLED.addLeds<WS2812B, PIN_L5, RGB>(leds[4], ledsPerLane);
+  FastLED.addLeds<WS2812B, PIN_L6, RGB>(leds[5], ledsPerLane);
+  FastLED.setBrightness(brightness);
+  FastLED.setMaxRefreshRate(60);
+  FastLED.clear(true);
+
+#ifdef WOKWI_DEMO
+  WiFi.mode(WIFI_STA);
+  WiFi.begin("Wokwi-GUEST", "", 6);  // the simulator's built-in network
+#else
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASS);
+#endif
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  dns.start(53, "*", WiFi.softAPIP());
+  setupRoutes();
+  server.begin();
+  Serial.printf("Pace lights ready. Wi-Fi: %s  Page: http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+#ifdef WOKWI_DEMO
+  Serial.println("Wokwi demo: lane 1 = 10x100 @1:40 hold 1:10, 4 swimmers 5s apart (swimmer 3 holds 1:15). Lane 2 = 500 race splits, goal 5:10.");
+  msBase = millis(); running = true;
+#endif
+}
+
+uint32_t lastFrame = 0;
+
+void loop() {
+  dns.processNextRequest();
+  server.handleClient();
+  if (millis() - lastFrame < 20) return;  // about 50 frames a second
+  lastFrame = millis();
+  if (millis() < testUntil) {
+    drawTest();
+  } else {
+    float t = clockNow();
+    for (int i = 0; i < MAX_LANES; i++) drawLane(i, t);
+  }
+  FastLED.show();
+#ifdef WOKWI_DEMO
+  demoReport();
+#endif
+}
