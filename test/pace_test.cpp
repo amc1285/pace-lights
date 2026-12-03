@@ -1,0 +1,18 @@
+#include <cstdio>
+#include <cstring>
+#include "../PaceLights/pace_logic.h"
+int main(){
+  Lane L[3]; memset(L,0,sizeof(L));
+  // A: 10x100 @1:40 hold 1:10, 4 swimmers, 5s spacing; swimmer 3 override 1:15
+  L[0].reps=10;L[0].dist=100;L[0].interval=100;L[0].hold=70;L[0].spacing=5;L[0].swimmers=4;L[0].overrides[2]=75;
+  // B: 1x500 race splits for swimmer 1, others hold 5:30
+  L[1].reps=1;L[1].dist=500;L[1].interval=480;L[1].hold=330;L[1].spacing=10;L[1].swimmers=2;L[1].nSplits[0]=20;
+  float sp[20]={14.1,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.6,15.6,15.6,15.6,15.6,15.5,15.3,15.2,14.9};
+  for(int j=0;j<20;j++)L[1].splits[0][j]=sp[j];
+  // C: infinite 50s @1:00 hold :35, 3 swimmers, delay 3
+  L[2].reps=-1;L[2].dist=50;L[2].interval=60;L[2].hold=35;L[2].spacing=10;L[2].delay=3;L[2].swimmers=3;
+  for(int c=0;c<3;c++) for(int k=0;k<L[c].swimmers;k++) for(float t=-5;t<700;t+=3.7f){
+    SwimState s=swimmerState(L[c],k,t);
+    printf("%d %d %.1f %d %.3f %.3f %.3f\n",c,k,t,(int)s.phase,s.phase==SWIM?s.x:0.f,s.wait,s.end);
+  }
+}
