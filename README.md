@@ -1,2 +1,68 @@
-# pace-lights
-Millard North DIY LED swim pace lights - ESP32 firmwre and phone control page
+# Millard North Pace Lights
+
+ESP32 firmware and phone control page for the DIY LED pace lights (25-yard pool, 1 to 6 lanes, up to 10 swimmers per lane, race splits per 25).
+
+## What's in this folder
+
+| Path | What it is |
+|---|---|
+| `PaceLights/` | The Arduino sketch. Open `PaceLights.ino` in the Arduino IDE. |
+| `PaceLights/pace_lights.cpp` | Wi-Fi, web server, LED output, saved settings. |
+| `PaceLights/pace_logic.h` | The pace math (same as the simulator). |
+| `PaceLights/web_page.h` | The control page, built from `web/control.html`. Don't edit by hand. |
+| `web/control.html` | The phone control page. |
+| `tools/embed_page.py` | Run `python3 tools/embed_page.py` after changing `web/control.html`. |
+| `test/` | Checks that the firmware pace math matches the page, plus a stand-in controller for testing the page on a computer. |
+
+## Load the code from a phone (no computer needed)
+
+GitHub builds the code automatically every time a file here changes (see the **Actions** tab).
+
+1. On your phone, open this repository, tap **Releases > Latest firmware**, and download **PaceLights-full.bin**.
+2. Connect the ESP32 to the phone with a USB-C cable (or USB-C OTG adapter for micro-USB boards).
+3. Open **ESPFlash** (or **ESP32_Flasher**) from the Play Store, pick **PaceLights-full.bin**, set the address to **0x0** if it asks, and flash. If it sits on "Connecting...", hold the board's **BOOT** button until it starts.
+4. Unplug and power the board, then follow **Use it** below.
+
+## Load the code from a computer (Arduino IDE, about 20 minutes)
+
+1. Install **Arduino IDE 2** from arduino.cc/en/software.
+2. **File > Preferences > Additional boards manager URLs**, paste:
+   `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
+3. **Tools > Board > Boards Manager**, search **esp32**, install **esp32 by Espressif Systems**.
+4. **Tools > Manage Libraries**, install **FastLED** (3.9 or newer) and **ArduinoJson** (7.x).
+5. Open `PaceLights/PaceLights.ino`.
+6. **Tools > Board > esp32 > ESP32 Dev Module**. Plug the ESP32 in with a USB data cable and pick its port under **Tools > Port**.
+7. Click **Upload** (the arrow). If it sits on "Connecting...", hold the **BOOT** button on the board until it starts.
+
+## Use it
+
+1. Power the box. On your phone, join Wi-Fi **MN-PaceLights** (password **swimfast**; change `AP_PASS` in `pace_lights.cpp` if you like).
+2. The control page opens by itself. If not, go to **http://192.168.4.1**.
+3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m) and tap **Run wiring test**.
+
+## Wiring (1 lane)
+
+Power path: Craftsman battery adapter → watt meter → DROK converter (in) → DROK 12V out → 7.5A fuse → lane strip +12V and GND. Run the 18AWG cable along the deck to the far wall and connect it to the far end of the strip too (+12V and GND).
+
+ESP32 power: DROK 12V out → 12V-to-5V USB converter → USB cable → ESP32.
+
+Data (74AHCT125 level shifter):
+
+| 74AHCT125 pin | Connect to |
+|---|---|
+| 14 (VCC) | ESP32 **5V** pin |
+| 7 (GND) | Ground |
+| 1 (1OE) | Ground |
+| 2 (1A) | ESP32 **GPIO16** (lane 1) |
+| 3 (1Y) | 330 Ω resistor → strip **DI** (data in) |
+| 4, 10, 13 (other OE) and 5, 9, 12 (other inputs) | Ground until you add lanes 2-4 (GPIO17, 18, 19). Lanes 5-6 use a second chip on GPIO21, 22. |
+
+Strip: WS2815 has four wires: +12V, GND, DI (data) and BI (backup data). At the start of the strip connect **BI to GND**. Put a 1000 µF capacitor across +12V and GND at the strip input (stripe side to GND).
+
+**All grounds must connect**: battery/DROK ground, ESP32 GND, level shifter GND and strip GND.
+
+## Notes
+
+- The ESP32 keeps the clock. Phones only send settings and Start/Pause, so the lights stay on time if a phone locks or leaves.
+- Settings are saved on the ESP32 and come back after power off.
+- The pace math in `pace_logic.h` was checked against the control page on 1,719 sample times (`test/`), with 0 differences.
