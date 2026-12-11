@@ -22,9 +22,9 @@
 #define MAX_LEDS_PER_LANE 1500   // 25 yd at 60 LEDs/m is 1372
 
 // Data pins for lanes 1-6. Each goes through the 74AHCT125 level shifter.
-#define PIN_L1 16
+#define PIN_L1 18
 #define PIN_L2 17
-#define PIN_L3 18
+#define PIN_L3 16
 #define PIN_L4 19
 #define PIN_L5 21
 #define PIN_L6 22
