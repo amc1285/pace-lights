@@ -30,7 +30,15 @@
 #define PIN_L6 22
 
 const char *AP_SSID = "MN-PaceLights";
-const char *AP_PASS = "swimfast";  // change this (8+ characters)
+// Wi-Fi password comes from the AP_PASS repository secret (GitHub writes secrets.h
+// at build time). For an Arduino IDE build, make PaceLights/secrets.h yourself with:
+//   #define PACE_AP_PASS "yourpassword"   (8+ characters; don't commit it)
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "Missing secrets.h - see the comment above."
+#endif
+const char *AP_PASS = PACE_AP_PASS;
 const float LEAD_IN = -5.0f;          // clock starts at -0:05
 const char *CONFIG_PATH = "/config.json";
 
