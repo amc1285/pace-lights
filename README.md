@@ -36,7 +36,7 @@ GitHub builds the code automatically every time a file here changes (see the **A
 
 ## Use it
 
-1. Power the box. On your phone, join Wi-Fi **MN-PaceLights** (password **swimfast**; change `AP_PASS` in `pace_lights.cpp` if you like).
+1. Power the box. On your phone, join Wi-Fi **MN-PaceLights** (the password is set by the repository secret AP_PASS: Settings > Secrets and variables > Actions; 8+ characters, then re-flash).
 2. The control page opens by itself. If not, go to **http://192.168.4.1**.
 3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m) and tap **Run wiring test**.
 
@@ -53,9 +53,9 @@ Data (74AHCT125 level shifter):
 | 14 (VCC) | ESP32 **5V** pin |
 | 7 (GND) | Ground |
 | 1 (1OE) | Ground |
-| 2 (1A) | ESP32 **GPIO16** (lane 1) |
+| 2 (1A) | ESP32 **GPIO18** (lane 1) |
 | 3 (1Y) | 330 Ω resistor → strip **DI** (data in) |
-| 4, 10, 13 (other OE) and 5, 9, 12 (other inputs) | Ground until you add lanes 2-4 (GPIO17, 18, 19). Lanes 5-6 use a second chip on GPIO21, 22. |
+| 4, 10, 13 (other OE) and 5, 9, 12 (other inputs) | Ground until you add lanes 2-4 (GPIO17, 16, 19). Lanes 5-6 use a second chip on GPIO21, 22. |
 
 Strip: WS2815 has four wires: +12V, GND, DI (data) and BI (backup data). At the start of the strip connect **BI to GND**. Put a 1000 µF capacitor across +12V and GND at the strip input (stripe side to GND).
 
