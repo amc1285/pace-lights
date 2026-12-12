@@ -38,7 +38,13 @@ GitHub builds the code automatically every time a file here changes (see the **A
 
 1. Power the box. On your phone, join Wi-Fi **MN-PaceLights** (the password is set by the repository secret AP_PASS: Settings > Secrets and variables > Actions; 8+ characters, then re-flash).
 2. The control page opens by itself. If not, go to **http://192.168.4.1**.
-3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m) and tap **Run wiring test**.
+3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels) and tap **Run wiring test**.
+4. If the strip is longer than the pool (five uncut 5 m reels), set **LEDs along the pool** to 1372. Pacing uses only those LEDs from the input end; the extra strip can run up the far wall and stays dark.
+
+### Pace by repeat (broken 200 IM, descend sets)
+
+On a lane card, open **Pace by repeat** and tap **Broken 200 IM (4x50 on 1:00)**, or type a list in the quick-set box:
+`4x50 @1:00 hold 29,31,35,30`. Each repeat leaves on the interval and holds its own time (repeat 1 = 29, repeat 2 = 31, ...). If there are more reps than times, the list starts over, so `8x50 @1:00 hold 29,31,35,30` is two broken IMs. Swimmers with race splits keep their splits. For a straight 200 IM with no rest, use **Race pace** instead: Distance 200, Reps 1, and 8 splits.
 
 ## Wiring (1 lane)
 
