@@ -39,7 +39,7 @@ GitHub builds the code automatically every time a file here changes (see the **A
 1. Power the box. On your phone, join Wi-Fi **MN-PaceLights** (the password is set by the repository secret AP_PASS: Settings > Secrets and variables > Actions; 8+ characters, then re-flash).
 2. The control page opens by itself. If not, go to **http://192.168.4.1**.
 3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels) and tap **Run wiring test**.
-4. If the strip is longer than the pool (five uncut 5 m reels), set **LEDs along the pool** to 1372. Pacing uses only those LEDs from the input end; the extra strip can run up the far wall and stays dark.
+4. Strip layout (five 5 m reels joined end to end): **LEDs per meter** 60, **LEDs per reel** 300, **Gap at joins** 14 (inches of dark connector between reels), **Lights line up at** Far wall. The last LED sits against the far wall and the lights count back from there; LEDs that land on the start wall or deck stay dark. The wiring test shows orange marks at 0, 5, 10, 15, 20 and 25 yards so you can check the strip lines up.
 
 ### Pace by repeat (broken 200 IM, descend sets)
 
