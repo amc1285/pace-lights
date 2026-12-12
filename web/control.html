@@ -385,12 +385,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         <details class="swimmers"${l.repHolds.length ? " open" : ""}>
           <summary>Pace by repeat: broken 200 IM, descend sets</summary>
           <div class="race">
-            <p class="meta">A different hold for each repeat, all leaving on the Interval. Broken 200 IM: 4x50 on 1:00 with <code>29, 31, 35, 30</code> (fly, back, breast, free). If there are more reps than times, the list starts over. Everyone in the lane uses these times unless they have race splits.</p>
-            <label class="field"><span class="lbl">Hold for each repeat</span>
-              <input type="text" class="mono" id="l${i}-rh" value="${l.repHolds.map(fmtHold).join(", ")}" placeholder="29, 31, 35, 30"></label>
+            <p class="meta">A different hold for each repeat, all leaving on the interval. Broken 200 IM: hold <code>29, 31, 35, 30</code> (fly, back, breast, free) on <code>1:00</code>. If there are more reps than times, the list starts over. Everyone in the lane uses these times unless they have race splits.</p>
+            <div class="race-row">
+              <label class="field" style="flex:1 1 200px"><span class="lbl">Hold for each repeat</span>
+                <input type="text" class="mono" id="l${i}-rh" value="${l.repHolds.map(fmtHold).join(", ")}" placeholder="29, 31, 35, 30"></label>
+              <label class="field"><span class="lbl">Interval</span>
+                <input type="text" class="mono" id="l${i}-rhiv" value="${fmt(l.interval)}" placeholder="1:00" style="width:80px"></label>
+            </div>
             <div class="race-row">
               <button class="btn small primary" id="l${i}-rhsave">Use these times</button>
-              <button class="btn small" id="l${i}-im">Broken 200 IM (4x50 on 1:00)</button>
+              <button class="btn small" id="l${i}-im">Broken 200 IM (4x50)</button>
               <button class="btn small" id="l${i}-rhclear">Turn off</button>
               <span class="meta" id="l${i}-rhsum"></span>
             </div>
@@ -488,13 +492,18 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         const v = parseList(rhIn.value);
         if (!v.length || !v.every((x) => x > 0)) { rhSum.textContent = "Enter times like 29, 31, 35, 30 first."; return false; }
         if (v.length > 20) { rhSum.textContent = "20 times at most."; return false; }
-        l.repHolds = v; return true;
+        const iv = parseTime($(`l${i}-rhiv`).value.replace(/s$/i, ""));
+        if (!(iv > 0)) { rhSum.textContent = "Enter an interval like 1:00."; return false; }
+        const slow = v.find((x) => x >= iv);
+        if (slow) { rhSum.textContent = `${fmtHold(slow)} is as long as the ${fmt(iv)} interval, so there's no rest.`; return false; }
+        l.repHolds = v; l.interval = iv; return true;
       };
       $(`l${i}-rhsave`).addEventListener("click", () => { if (useRh()) { save(); renderCards(); } });
       $(`l${i}-im`).addEventListener("click", () => {
         if (!rhIn.value.trim()) rhIn.value = "29, 31, 35, 30";
+        if (!$(`l${i}-rhiv`).value.trim()) $(`l${i}-rhiv`).value = "1:00";
         if (!useRh()) return;
-        l.reps = 4; l.dist = 50; l.interval = 60; save(); renderCards();
+        l.reps = 4; l.dist = 50; save(); renderCards();
       });
       $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; save(); renderCards(); });
       const apply = () => {
