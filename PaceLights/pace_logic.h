@@ -6,6 +6,7 @@
 
 #define MAX_SWIMMERS 10
 #define MAX_SPLITS 80            // 25s per repeat (2000 yd max)
+#define MAX_REP_HOLDS 20         // pace by repeat: one hold per repeat, then it cycles
 
 static const float POOL_YD = 25.0f;
 
@@ -21,6 +22,10 @@ struct Lane {
   float overrides[MAX_SWIMMERS];          // 0 = use lane hold
   uint8_t nSplits[MAX_SWIMMERS];          // 0 = no race splits
   float splits[MAX_SWIMMERS][MAX_SPLITS];
+  // Pace by repeat (broken 200 IM, descend sets): repeat 1 holds repHolds[0],
+  // repeat 2 holds repHolds[1], ... then the list starts over. 0 entries = off.
+  uint8_t nRepHolds;
+  float repHolds[MAX_REP_HOLDS];
 };
 
 enum Phase { READY, SWIM, REST, DONE };
@@ -44,23 +49,26 @@ inline bool hasSplits(const Lane &l, int k) {
   return l.nSplits[k] > 0 && l.nSplits[k] * 25 == l.dist;
 }
 
-inline float swimmerHold(const Lane &l, int k) {
+// Hold time for swimmer k on repeat r (0-based). Order: race splits, then
+// pace by repeat, then the swimmer's own hold, then the lane hold.
+inline float swimmerHold(const Lane &l, int k, int r) {
   if (hasSplits(l, k)) {
     float s = 0;
     for (int j = 0; j < l.nSplits[k]; j++) s += l.splits[k][j];
     return s;
   }
+  if (l.nRepHolds > 0) return l.repHolds[(r < 0 ? 0 : r) % l.nRepHolds];
   return l.overrides[k] > 0 ? l.overrides[k] : l.hold;
 }
 
 inline SwimState swimmerState(const Lane &l, int k, float t) {
   SwimState s{READY, 0, 1, 0, 0};
-  float hold = swimmerHold(l, k);
   float te = t - l.delay - k * l.spacing;
   int dirTmp;
   if (te < 0) { s.phase = READY; s.wait = -te; s.end = 0; return s; }
   int r = (int)floorf(te / l.interval);
   if (l.reps >= 0 && r >= l.reps) { s.phase = DONE; posFor((float)l.reps * l.dist, s.end, dirTmp); return s; }
+  float hold = swimmerHold(l, k, r);
   float e = te - r * l.interval;
   if (e < hold) {
     float D;

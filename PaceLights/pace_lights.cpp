@@ -19,7 +19,7 @@
 
 // ---------------- hardware settings ----------------
 #define MAX_LANES 6
-#define MAX_LEDS_PER_LANE 1500   // 25 yd at 60 LEDs/m is 1372
+#define MAX_LEDS_PER_LANE 1600   // 25 yd at 60 LEDs/m is 1372; five 5 m reels are 1500
 
 // Data pins for lanes 1-6. Each goes through the 74AHCT125 level shifter.
 #define PIN_L1 18
@@ -55,6 +55,7 @@ uint8_t numLanes = 1;
 float lightLenYd = 2.0f;
 uint8_t brightness = 100;        // 0-255
 uint16_t ledsPerLane = 686;      // 30 LEDs/m x 22.86 m
+uint16_t poolLeds = 0;           // LEDs on the pool floor, from the data-input end (0 = all). Extra LEDs stay dark.
 char colorOrder[4] = "GRB";
 String configJson;               // last saved config, served back to the page
 
@@ -83,12 +84,9 @@ CRGB orderColor(CRGB c) {
   return CRGB(out[0], out[1], out[2]);
 }
 
-inline int ledIndex(const Lane &l, float yd) {
-  if (yd < 0) yd = 0;
-  if (yd > POOL_YD) yd = POOL_YD;
-  int idx = (int)lroundf(yd / POOL_YD * (ledsPerLane - 1));
-  return l.reverse ? ledsPerLane - 1 - idx : idx;
-}
+// How many LEDs span the 25 yards. Pace drawing uses these; any extra LEDs past
+// them (strip running up the far wall) stay dark.
+inline int nPool() { return (poolLeds >= 10 && poolLeds <= ledsPerLane) ? poolLeds : ledsPerLane; }
 
 void setPx(int lane, int idx, CRGB c) {
   if (idx < 0 || idx >= ledsPerLane) return;
@@ -96,19 +94,19 @@ void setPx(int lane, int idx, CRGB c) {
 }
 
 // Light from yard a to yard b. Brightness fades from the lead edge (lead) back.
-void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead, bool fade) {
+void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead, bool fade, int n) {
   if (b < a) { float tmp = a; a = b; b = tmp; }
   if (a < 0) a = 0;
   if (b > POOL_YD) b = POOL_YD;
-  int ia = (int)ceilf(a / POOL_YD * (ledsPerLane - 1));
-  int ib = (int)floorf(b / POOL_YD * (ledsPerLane - 1));
+  int ia = (int)ceilf(a / POOL_YD * (n - 1));
+  int ib = (int)floorf(b / POOL_YD * (n - 1));
   float span = b - a > 0.01f ? b - a : 0.01f;
   for (int q = ia; q <= ib; q++) {
-    float u = (float)q / (ledsPerLane - 1) * POOL_YD;
+    float u = (float)q / (n - 1) * POOL_YD;
     float alpha = fade ? 0.35f + 0.65f * (1.0f - fabsf(lead - u) / span) : 1.0f;
     CRGB c = color;
     c.nscale8_video((uint8_t)(constrain(alpha, 0.0f, 1.0f) * 255));
-    int idx = l.reverse ? ledsPerLane - 1 - q : q;
+    int idx = l.reverse ? n - 1 - q : q;
     setPx(lane, idx, c);
   }
 }
@@ -121,11 +119,11 @@ void drawLane(int i, float t) {
     SwimState s = swimmerState(l, k, t);
     CRGB color = SWIMMER_COLORS[k];
     if (s.phase == SWIM) {
-      litRange(i, l, s.x - s.dir * lightLenYd, s.x, color, s.x, true);
+      litRange(i, l, s.x - s.dir * lightLenYd, s.x, color, s.x, true, nPool());
     } else if ((s.phase == READY || s.phase == REST) && s.wait <= 5.0f && fmodf(s.wait, 1.0f) > 0.5f) {
       // 5-second countdown blink: a 1-yard block at the wall the swimmer leaves from
-      if (s.end < 1.0f) litRange(i, l, 0, 1, color, 0, false);
-      else litRange(i, l, POOL_YD - 1, POOL_YD, color, 0, false);
+      if (s.end < 1.0f) litRange(i, l, 0, 1, color, 0, false, nPool());
+      else litRange(i, l, POOL_YD - 1, POOL_YD, color, 0, false, nPool());
     }
   }
 }
@@ -142,7 +140,8 @@ void drawTest() {
       CRGB c = q < 10 ? CRGB::Red : q < 20 ? CRGB::Green : CRGB::Blue;
       setPx(i, q, c);  // at the strip's data-input end
     }
-    litRange(i, l, f * POOL_YD - 1, f * POOL_YD, CRGB::White, f * POOL_YD, false);
+    // The dot runs the whole strip (all LEDs per lane) so you can check the count.
+    litRange(i, l, f * POOL_YD - 1, f * POOL_YD, CRGB::White, f * POOL_YD, false, ledsPerLane);
   }
 }
 
@@ -172,6 +171,7 @@ bool applyConfig(const String &json, String &err) {
   uint16_t newLeds = (uint16_t)constrain((int)numOr(doc["ledsPerLane"], ledsPerLane), 10, MAX_LEDS_PER_LANE);
   if (newLeds != ledsPerLane) needRestart = true;
   ledsPerLane = newLeds;
+  poolLeds = (uint16_t)constrain((int)numOr(doc["poolLeds"], 0), 0, (int)ledsPerLane);
   lightLenYd = constrain(numOr(doc["lightLen"], lightLenYd), 0.5f, 10.0f);
   brightness = (uint8_t)constrain((int)numOr(doc["brightness"], brightness), 5, 255);
   const char *co = doc["colorOrder"] | "GRB";
@@ -203,6 +203,17 @@ bool applyConfig(const String &json, String &err) {
       int n = min((int)a.size(), MAX_SPLITS);
       for (int j = 0; j < n; j++) l.splits[k][j] = a[j].as<float>();
       l.nSplits[k] = n;
+    }
+    // Pace by repeat, e.g. broken 200 IM: [29, 31, 35, 30]
+    JsonArray rh = o["repHolds"].as<JsonArray>();
+    if (!rh.isNull()) {
+      int n = 0;
+      for (JsonVariant v : rh) {
+        if (n >= MAX_REP_HOLDS) break;
+        float h = v.as<float>();
+        if (h > 0) l.repHolds[n++] = h;
+      }
+      l.nRepHolds = (uint8_t)n;
     }
   }
   FastLED.setBrightness(brightness);
