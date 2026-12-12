@@ -154,13 +154,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     <summary>Light settings and wiring test</summary>
     <div class="race-row">
       <label class="field"><span class="lbl">LEDs per lane</span><input type="text" class="mono" id="ledsPerLane" inputmode="numeric" style="width:90px"></label>
-      <label class="field"><span class="lbl">LEDs along the pool</span><input type="text" class="mono" id="poolLeds" inputmode="numeric" placeholder="all" style="width:90px"></label>
+      <label class="field"><span class="lbl">LEDs per meter</span><input type="text" class="mono" id="ledsPerM" inputmode="numeric" placeholder="fit" style="width:70px"></label>
+      <label class="field"><span class="lbl">LEDs per reel</span><input type="text" class="mono" id="ledsPerReel" inputmode="numeric" placeholder="none" style="width:70px"></label>
+      <label class="field"><span class="lbl">Gap at joins (in)</span><input type="text" class="mono" id="gapIn" inputmode="decimal" placeholder="0" style="width:70px"></label>
+      <label class="field"><span class="lbl">Lights line up at</span><select id="anchor"><option value="start">Start wall (first LED)</option><option value="far">Far wall (last LED)</option></select></label>
       <label class="field"><span class="lbl">Color order</span><select id="colorOrder">
         <option>GRB</option><option>RGB</option><option>BRG</option><option>RBG</option><option>GBR</option><option>BGR</option></select></label>
       <button class="btn small" id="testBtn">Run wiring test</button>
     </div>
     <div id="revList" class="race-row"></div>
-    <p class="meta">LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. LEDs along the pool: only if the strip is longer than the pool (1372 at 60 LEDs/m); the extra LEDs past that stay dark, so they can run up the far wall. Wiring test (15 seconds): the first 10 LEDs at the cable end should be red, then green, then blue (if not, change Color order), and a white dot runs from the start wall to the far wall (if it runs the wrong way, check "Strip cable at far wall" for that lane).</p>
+    <p class="meta">LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. Strip layout: LEDs per meter (60) lets the lights use real distances; leave it blank to stretch all LEDs evenly over 25 yd. LEDs per reel (300) and Gap at joins (14) skip the dark connector between reels. "Far wall" puts the last LED against the far wall and counts back from there; LEDs that end up on the start wall or deck stay dark. The wiring test shows orange marks at the start wall, every 5 yards and the far wall. Wiring test (15 seconds): the first 10 LEDs at the cable end should be red, then green, then blue (if not, change Color order), and a white dot runs from the start wall to the far wall (if it runs the wrong way, check "Strip cable at far wall" for that lane).</p>
   </details>
 
   <footer>
@@ -186,9 +189,17 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [] });
   const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; };
 
-  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, poolLeds: 0, colorOrder: "GRB", lanes: [newLane(0)] };
-  // LEDs that span the 25 yards (from the strip's input end). Extra LEDs past them stay dark.
-  const poolN = () => (state.poolLeds >= 10 && state.poolLeds <= state.ledsPerLane ? state.poolLeds : state.ledsPerLane);
+  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", colorOrder: "GRB", lanes: [newLane(0)] };
+  // ---------- strip layout (same math as the firmware's StripGeo) ----------
+  // Where each LED sits, in yards from the start wall. LEDs outside 0..25 stay dark.
+  const geo = () => {
+    const n = state.ledsPerLane;
+    if (state.ledsPerM > 0) return { n, pitch: 1 / (state.ledsPerM * 0.9144), perReel: state.ledsPerReel || 0, gap: (state.gapIn || 0) / 36, far: state.anchor === "far" };
+    return { n, pitch: 25 / (n - 1), perReel: 0, gap: 0, far: false };
+  };
+  const geoU = (g, q) => q * g.pitch + (g.perReel > 0 ? Math.floor(q / g.perReel) * g.gap : 0);
+  const ledYd = (g, rev, q) => { const u = geoU(g, q), L = geoU(g, g.n - 1); return !rev ? (g.far ? 25 - (L - u) : u) : (g.far ? L - u : 25 - u); };
+  const ledsInPool = (g, rev) => { let c = 0; for (let q = 0; q < g.n; q++) { const y = ledYd(g, rev, q); if (y >= 0 && y <= 25) c++; } return c; };
   try {
     const saved = JSON.parse(localStorage.getItem("paceLightsCtl") || "null");
     if (saved && Array.isArray(saved.lanes) && saved.lanes.length) {
@@ -304,7 +315,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   for (let i = 1; i <= MAX_LANES; i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
   const syncTop = () => {
     laneSel.value = state.lanes.length; $("lightLen").value = state.lightLen; $("bright").value = state.brightness;
-    $("ledsPerLane").value = state.ledsPerLane; $("poolLeds").value = state.poolLeds || ""; $("colorOrder").value = state.colorOrder; renderRev();
+    $("ledsPerLane").value = state.ledsPerLane; $("ledsPerM").value = state.ledsPerM || ""; $("ledsPerReel").value = state.ledsPerReel || ""; $("gapIn").value = state.gapIn || ""; $("anchor").value = state.anchor || "start"; $("colorOrder").value = state.colorOrder; renderRev();
   };
   function renderRev() {
     $("revList").innerHTML = state.lanes.map((l, i) => `<label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> Lane ${i + 1}: strip cable at far wall</label>`).join("");
@@ -312,7 +323,9 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   }
   $("bright").addEventListener("input", (e) => { state.brightness = +e.target.value; save(); });
   $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1600) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); resize(); });
-  $("poolLeds").addEventListener("change", (e) => { const v = parseInt(e.target.value); state.poolLeds = v >= 10 && v <= state.ledsPerLane ? v : 0; e.target.value = state.poolLeds || ""; save(); resize(); });
+  const numSet = (id, key, max) => $(id).addEventListener("change", (e) => { const v = parseFloat(e.target.value); state[key] = v > 0 && v <= max ? v : 0; e.target.value = state[key] || ""; save(); resize(); });
+  numSet("ledsPerM", "ledsPerM", 200); numSet("ledsPerReel", "ledsPerReel", 1600); numSet("gapIn", "gapIn", 240);
+  $("anchor").addEventListener("change", (e) => { state.anchor = e.target.value; save(); resize(); });
   $("colorOrder").addEventListener("change", (e) => { state.colorOrder = e.target.value; save(); });
   $("testBtn").addEventListener("click", () => { if (device) api("/api/test", "").then(applyServerState).catch(() => {}); });
   syncTop();
@@ -532,15 +545,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     H = state.lanes.length * laneH() + 12;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    $("ledInfo").textContent = poolN() < state.ledsPerLane ? `${poolN()} of ${state.ledsPerLane} LEDs used` : `${state.ledsPerLane} LEDs per lane`;
+    const g = geo(), inPool = ledsInPool(g, false);
+    $("ledInfo").textContent = inPool < state.ledsPerLane ? `${inPool} of ${state.ledsPerLane} LEDs in the pool` : `${state.ledsPerLane} LEDs per lane`;
   }
   new ResizeObserver(resize).observe(cv.parentElement);
 
   function draw() {
     const lh = laneH();
     const wallW = 12, x0 = wallW + 8, x1 = W - wallW - 8, span = x1 - x0;
-    const nLed = poolN();
-    const step = span / (nLed - 1), unitPx = span / L;
+    const g = geo();
+    const unitPx = span / L, step = unitPx * g.pitch;
     const col = { water: css("--water"), water2: css("--water-2"), tile: css("--tile-line"), wall: css("--wall"), ra: css("--rope-a"), rb: css("--rope-b") };
 
     ctx.clearRect(0, 0, W, H);
@@ -562,7 +576,10 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
           ctx.globalAlpha = 0.75; ctx.fillRect(x, ry - 1.5, 6, 3); ctx.globalAlpha = 1;
         }
       }
-      if (step >= 3) { ctx.fillStyle = "rgba(255,255,255,0.10)"; for (let k = 0; k < nLed; k++) ctx.fillRect(x0 + k * step - 0.75, cy - 0.75, 1.5, 1.5); }
+      // yard positions of this lane's LEDs that are in the pool (gaps at reel joins show as breaks)
+      const ys = []; for (let q = 0; q < g.n; q++) { const y = ledYd(g, !!l.reverse, q); if (y >= -1e-6 && y <= L + 1e-6) ys.push(y); }
+      ys.sort((p, q) => p - q);
+      if (step >= 3) { ctx.fillStyle = "rgba(255,255,255,0.10)"; ys.forEach((y) => ctx.fillRect(x0 + y * unitPx - 0.75, cy - 0.75, 1.5, 1.5)); }
       else { ctx.fillStyle = "rgba(255,255,255,0.07)"; ctx.fillRect(x0, cy - 1, span, 2); }
       ctx.fillStyle = "rgba(255,255,255,0.55)";
       ctx.font = `700 ${Math.round(lh * 0.36)}px "Barlow Condensed", sans-serif`;
@@ -572,16 +589,15 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       const lit = (a, b, color, alphaFn) => {
         a = Math.max(0, Math.min(L, a)); b = Math.max(0, Math.min(L, b));
         if (b < a) [a, b] = [b, a];
-        const ka = Math.ceil((a / L) * (nLed - 1)), kb = Math.floor((b / L) * (nLed - 1));
         ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = color;
         ctx.globalAlpha = 0.16; ctx.fillRect(x0 + a * unitPx - 3, cy - 8, (b - a) * unitPx + 6, 16);
         ctx.globalAlpha = 0.26; ctx.fillRect(x0 + a * unitPx - 1, cy - 4, (b - a) * unitPx + 2, 8);
         ctx.restore();
         const sz = step >= 3 ? 3 : Math.max(1.5, step + 0.5);
-        for (let k = ka; k <= kb; k++) {
-          const u = (k / (nLed - 1)) * L;
+        for (const u of ys) {
+          if (u < a - 1e-6 || u > b + 1e-6) continue;
           ctx.globalAlpha = alphaFn(u); ctx.fillStyle = color;
-          ctx.fillRect(x0 + k * step - sz / 2, cy - 1.5, sz, 3);
+          ctx.fillRect(x0 + u * unitPx - sz / 2, cy - 1.5, sz, 3);
         }
         ctx.globalAlpha = 1;
       };
