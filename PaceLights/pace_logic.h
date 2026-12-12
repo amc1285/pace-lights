@@ -92,3 +92,39 @@ inline SwimState swimmerState(const Lane &l, int k, float t) {
   return s;
 }
 
+
+// ---------------- strip layout ----------------
+// Where each LED sits in the pool, in yards from the start wall.
+// pitch: yards between LEDs. perReel: LEDs per reel (0 = one unbroken strip).
+// gap: extra dark yards at each reel-to-reel join. far: the strip's LAST LED is
+// against the wall opposite the data input (else the FIRST LED is at the input wall).
+// LEDs that land outside 0..25 yd (up a wall, on the deck) stay dark.
+struct StripGeo { int n; float pitch; int perReel; float gap; bool far; };
+
+inline float geoU(const StripGeo &g, int q) {
+  return q * g.pitch + (g.perReel > 0 ? (float)(q / g.perReel) * g.gap : 0.0f);
+}
+inline float geoLen(const StripGeo &g) { return geoU(g, g.n - 1); }
+// Data input at the start wall unless reverse.
+inline float ledYd(const StripGeo &g, bool reverse, int q) {
+  float u = geoU(g, q), L = geoLen(g);
+  if (!reverse) return g.far ? POOL_YD - (L - u) : u;
+  return g.far ? L - u : POOL_YD - u;
+}
+inline float uForYd(const StripGeo &g, bool reverse, float y) {
+  float L = geoLen(g);
+  if (!reverse) return g.far ? y - POOL_YD + L : y;
+  return g.far ? L - y : POOL_YD - y;
+}
+// Approximate (fractional) LED index at distance u along the strip.
+inline float qApprox(const StripGeo &g, float u) {
+  if (u <= 0) return 0;
+  if (g.perReel > 0) {
+    float span = g.perReel * g.pitch + g.gap;
+    int k = (int)floorf(u / span);
+    float w = u - k * span, maxw = (g.perReel - 1) * g.pitch;
+    if (w > maxw) w = maxw;
+    return k * g.perReel + w / g.pitch;
+  }
+  return u / g.pitch;
+}

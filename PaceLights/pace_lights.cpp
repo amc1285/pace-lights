@@ -55,7 +55,11 @@ uint8_t numLanes = 1;
 float lightLenYd = 2.0f;
 uint8_t brightness = 100;        // 0-255
 uint16_t ledsPerLane = 686;      // 30 LEDs/m x 22.86 m
-uint16_t poolLeds = 0;           // LEDs on the pool floor, from the data-input end (0 = all). Extra LEDs stay dark.
+// Strip layout (see StripGeo in pace_logic.h). ledsPerM 0 = stretch all LEDs evenly over 25 yd.
+float ledsPerM = 0;              // 60 for 60 LEDs/m strip
+uint16_t ledsPerReel = 0;        // 300 for 5 m reels at 60/m; 0 = no gaps
+float gapIn = 0;                 // dark inches at each reel-to-reel join
+bool anchorFar = false;          // true: last LED against the far wall
 char colorOrder[4] = "GRB";
 String configJson;               // last saved config, served back to the page
 
@@ -84,9 +88,20 @@ CRGB orderColor(CRGB c) {
   return CRGB(out[0], out[1], out[2]);
 }
 
-// How many LEDs span the 25 yards. Pace drawing uses these; any extra LEDs past
-// them (strip running up the far wall) stay dark.
-inline int nPool() { return (poolLeds >= 10 && poolLeds <= ledsPerLane) ? poolLeds : ledsPerLane; }
+StripGeo geo() {
+  StripGeo g;
+  g.n = ledsPerLane;
+  if (ledsPerM > 0) {
+    g.pitch = 1.0f / (ledsPerM * 0.9144f);   // yards per LED
+    g.perReel = ledsPerReel;
+    g.gap = gapIn / 36.0f;
+    g.far = anchorFar;
+  } else {                                   // stretch to fit, as before
+    g.pitch = POOL_YD / (ledsPerLane - 1);
+    g.perReel = 0; g.gap = 0; g.far = false;
+  }
+  return g;
+}
 
 void setPx(int lane, int idx, CRGB c) {
   if (idx < 0 || idx >= ledsPerLane) return;
@@ -94,20 +109,23 @@ void setPx(int lane, int idx, CRGB c) {
 }
 
 // Light from yard a to yard b. Brightness fades from the lead edge (lead) back.
-void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead, bool fade, int n) {
+void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead, bool fade) {
   if (b < a) { float tmp = a; a = b; b = tmp; }
   if (a < 0) a = 0;
   if (b > POOL_YD) b = POOL_YD;
-  int ia = (int)ceilf(a / POOL_YD * (n - 1));
-  int ib = (int)floorf(b / POOL_YD * (n - 1));
+  StripGeo g = geo();
+  float ua = uForYd(g, l.reverse, a), ub = uForYd(g, l.reverse, b);
+  if (ua > ub) { float tmp = ua; ua = ub; ub = tmp; }
+  int qa = max(0, (int)floorf(qApprox(g, ua)) - 1);
+  int qb = min((int)ledsPerLane - 1, (int)ceilf(qApprox(g, ub)) + 1);
   float span = b - a > 0.01f ? b - a : 0.01f;
-  for (int q = ia; q <= ib; q++) {
-    float u = (float)q / (n - 1) * POOL_YD;
+  for (int q = qa; q <= qb; q++) {
+    float u = ledYd(g, l.reverse, q);
+    if (u < a - 0.001f || u > b + 0.001f) continue;
     float alpha = fade ? 0.35f + 0.65f * (1.0f - fabsf(lead - u) / span) : 1.0f;
     CRGB c = color;
     c.nscale8_video((uint8_t)(constrain(alpha, 0.0f, 1.0f) * 255));
-    int idx = l.reverse ? n - 1 - q : q;
-    setPx(lane, idx, c);
+    setPx(lane, q, c);
   }
 }
 
@@ -119,11 +137,11 @@ void drawLane(int i, float t) {
     SwimState s = swimmerState(l, k, t);
     CRGB color = SWIMMER_COLORS[k];
     if (s.phase == SWIM) {
-      litRange(i, l, s.x - s.dir * lightLenYd, s.x, color, s.x, true, nPool());
+      litRange(i, l, s.x - s.dir * lightLenYd, s.x, color, s.x, true);
     } else if ((s.phase == READY || s.phase == REST) && s.wait <= 5.0f && fmodf(s.wait, 1.0f) > 0.5f) {
       // 5-second countdown blink: a 1-yard block at the wall the swimmer leaves from
-      if (s.end < 1.0f) litRange(i, l, 0, 1, color, 0, false, nPool());
-      else litRange(i, l, POOL_YD - 1, POOL_YD, color, 0, false, nPool());
+      if (s.end < 1.0f) litRange(i, l, 0, 1, color, 0, false);
+      else litRange(i, l, POOL_YD - 1, POOL_YD, color, 0, false);
     }
   }
 }
@@ -140,8 +158,16 @@ void drawTest() {
       CRGB c = q < 10 ? CRGB::Red : q < 20 ? CRGB::Green : CRGB::Blue;
       setPx(i, q, c);  // at the strip's data-input end
     }
-    // The dot runs the whole strip (all LEDs per lane) so you can check the count.
-    litRange(i, l, f * POOL_YD - 1, f * POOL_YD, CRGB::White, f * POOL_YD, false, ledsPerLane);
+    // A white dot runs the whole strip, every LED, so you can check the count.
+    int qd = (int)lroundf(f * (ledsPerLane - 1));
+    for (int q = qd - 2; q <= qd + 2; q++) setPx(i, q, CRGB::White);
+    // Orange marks at the start wall, every 5 yards, and the far wall: check the strip lines up.
+    StripGeo g = geo();
+    for (int m = 0; m <= 25; m += 5) {
+      int q = (int)lroundf(qApprox(g, uForYd(g, l.reverse, (float)m)));
+      if (q >= 0 && q < ledsPerLane && fabsf(ledYd(g, l.reverse, q) - m) < 0.5f)
+        for (int w = q - 1; w <= q + 1; w++) setPx(i, w, CRGB(255, 140, 0));
+    }
   }
 }
 
@@ -171,7 +197,10 @@ bool applyConfig(const String &json, String &err) {
   uint16_t newLeds = (uint16_t)constrain((int)numOr(doc["ledsPerLane"], ledsPerLane), 10, MAX_LEDS_PER_LANE);
   if (newLeds != ledsPerLane) needRestart = true;
   ledsPerLane = newLeds;
-  poolLeds = (uint16_t)constrain((int)numOr(doc["poolLeds"], 0), 0, (int)ledsPerLane);
+  ledsPerM = constrain(numOr(doc["ledsPerM"], 0), 0.0f, 200.0f);
+  ledsPerReel = (uint16_t)constrain((int)numOr(doc["ledsPerReel"], 0), 0, MAX_LEDS_PER_LANE);
+  gapIn = constrain(numOr(doc["gapIn"], 0), 0.0f, 240.0f);
+  { const char *an = doc["anchor"] | "start"; anchorFar = strcmp(an, "far") == 0; }
   lightLenYd = constrain(numOr(doc["lightLen"], lightLenYd), 0.5f, 10.0f);
   brightness = (uint8_t)constrain((int)numOr(doc["brightness"], brightness), 5, 255);
   const char *co = doc["colorOrder"] | "GRB";
