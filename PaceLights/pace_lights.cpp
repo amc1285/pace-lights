@@ -339,8 +339,6 @@ void setup() {
   setupRoutes();
   server.begin();
   Serial.printf("Pace lights ready. Wi-Fi: %s  Page: http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
-  // USB-only check: shows the password the board is actually using (open Logs & Console on the installer page)
-  Serial.printf("Wi-Fi password on this board: [%s] (%d characters)\n", AP_PASS, (int)strlen(AP_PASS));
 #ifdef WOKWI_DEMO
   Serial.println("Wokwi demo: lane 1 = 10x100 @1:40 hold 1:10, 4 swimmers 5s apart (swimmer 3 holds 1:15). Lane 2 = 500 race splits, goal 5:10.");
   msBase = millis(); running = true;
