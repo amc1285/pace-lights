@@ -154,12 +154,13 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     <summary>Light settings and wiring test</summary>
     <div class="race-row">
       <label class="field"><span class="lbl">LEDs per lane</span><input type="text" class="mono" id="ledsPerLane" inputmode="numeric" style="width:90px"></label>
+      <label class="field"><span class="lbl">LEDs along the pool</span><input type="text" class="mono" id="poolLeds" inputmode="numeric" placeholder="all" style="width:90px"></label>
       <label class="field"><span class="lbl">Color order</span><select id="colorOrder">
         <option>GRB</option><option>RGB</option><option>BRG</option><option>RBG</option><option>GBR</option><option>BGR</option></select></label>
       <button class="btn small" id="testBtn">Run wiring test</button>
     </div>
     <div id="revList" class="race-row"></div>
-    <p class="meta">LEDs per lane: 686 for 30 LEDs/m strip, 1372 for 60 LEDs/m. Changing it restarts the controller. Wiring test (15 seconds): the first 10 LEDs at the cable end should be red, then green, then blue (if not, change Color order), and a white dot runs from the start wall to the far wall (if it runs the wrong way, check "Strip cable at far wall" for that lane).</p>
+    <p class="meta">LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. LEDs along the pool: only if the strip is longer than the pool (1372 at 60 LEDs/m); the extra LEDs past that stay dark, so they can run up the far wall. Wiring test (15 seconds): the first 10 LEDs at the cable end should be red, then green, then blue (if not, change Color order), and a white dot runs from the start wall to the far wall (if it runs the wrong way, check "Strip cable at far wall" for that lane).</p>
   </details>
 
   <footer>
@@ -182,13 +183,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     { name: "Kick", reps: 6, dist: 50, interval: 75, hold: 55, swimmers: 5, spacing: 5, delay: 0 },
     { name: "Sprint", reps: Infinity, dist: 50, interval: 60, hold: 35, swimmers: 3, spacing: 10, delay: 0 }
   ];
-  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {} });
+  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [] });
+  const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; };
 
-  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, colorOrder: "GRB", lanes: [newLane(0)] };
+  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, poolLeds: 0, colorOrder: "GRB", lanes: [newLane(0)] };
+  // LEDs that span the 25 yards (from the strip's input end). Extra LEDs past them stay dark.
+  const poolN = () => (state.poolLeds >= 10 && state.poolLeds <= state.ledsPerLane ? state.poolLeds : state.ledsPerLane);
   try {
     const saved = JSON.parse(localStorage.getItem("paceLightsCtl") || "null");
     if (saved && Array.isArray(saved.lanes) && saved.lanes.length) {
-      saved.lanes.forEach((l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; });
+      saved.lanes.forEach(fixLane);
       state = { ...state, ...saved };
     }
   } catch (e) {}
@@ -246,11 +250,11 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   }
   // One swimmer = the lane's set, their own hold time, and a start offset of k × spacing.
   function swimmerState(l, k, time) {
-    const hold = swimmerHold(l, k);
     const te = time - l.delay - k * l.spacing;
-    if (te < 0) return { phase: "ready", wait: -te, end: 0, rep: 0, hold };
+    if (te < 0) return { phase: "ready", wait: -te, end: 0, rep: 0, hold: swimmerHold(l, k, 0) };
     const r = Math.floor(te / l.interval);
-    if (r >= l.reps) return { phase: "done", end: posFor(l.reps * l.dist).x, rep: l.reps, hold };
+    if (r >= l.reps) return { phase: "done", end: posFor(l.reps * l.dist).x, rep: l.reps, hold: swimmerHold(l, k, r) };
+    const hold = swimmerHold(l, k, r);
     const e = te - r * l.interval;
     if (e < hold) {
       const sp = validSplits(l, k);
@@ -265,15 +269,18 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       return { phase: "swim", rep: r, e, x: p.x, dir: p.dir, hold, seg: j, split: sp ? sp[j] : null, nSeg: sp ? sp.length : 0 };
     }
     if (r + 1 >= l.reps) return { phase: "done", end: posFor(l.reps * l.dist).x, rep: l.reps, hold };
-    return { phase: "rest", rep: r, wait: (r + 1) * l.interval - te, end: posFor((r + 1) * l.dist).x, hold };
+    return { phase: "rest", rep: r, wait: (r + 1) * l.interval - te, end: posFor((r + 1) * l.dist).x, hold, next: swimmerHold(l, k, r + 1) };
   }
   const validSplits = (l, k) => {
     const sp = l.splits && l.splits[k];
     return sp && sp.length === l.dist / L && sp.every((v) => v > 0) ? sp : null;
   };
-  const swimmerHold = (l, k) => {
+  // Hold for swimmer k on repeat r: race splits, then pace by repeat, then the swimmer's own hold, then the lane hold.
+  const swimmerHold = (l, k, r) => {
     const sp = validSplits(l, k);
     if (sp) return sp.reduce((a, b) => a + b, 0);
+    const rh = l.repHolds;
+    if (rh && rh.length) return rh[Math.max(0, r || 0) % rh.length];
     return l.overrides && l.overrides[k] > 0 ? l.overrides[k] : l.hold;
   };
   // Split plans: weights per 25, scaled so the splits add up to the goal time.
@@ -297,14 +304,15 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   for (let i = 1; i <= MAX_LANES; i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
   const syncTop = () => {
     laneSel.value = state.lanes.length; $("lightLen").value = state.lightLen; $("bright").value = state.brightness;
-    $("ledsPerLane").value = state.ledsPerLane; $("colorOrder").value = state.colorOrder; renderRev();
+    $("ledsPerLane").value = state.ledsPerLane; $("poolLeds").value = state.poolLeds || ""; $("colorOrder").value = state.colorOrder; renderRev();
   };
   function renderRev() {
     $("revList").innerHTML = state.lanes.map((l, i) => `<label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> Lane ${i + 1}: strip cable at far wall</label>`).join("");
     state.lanes.forEach((l, i) => $("rev" + i).addEventListener("change", (e) => { l.reverse = e.target.checked; save(); }));
   }
   $("bright").addEventListener("input", (e) => { state.brightness = +e.target.value; save(); });
-  $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1500) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); resize(); });
+  $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1600) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); resize(); });
+  $("poolLeds").addEventListener("change", (e) => { const v = parseInt(e.target.value); state.poolLeds = v >= 10 && v <= state.ledsPerLane ? v : 0; e.target.value = state.poolLeds || ""; save(); resize(); });
   $("colorOrder").addEventListener("change", (e) => { state.colorOrder = e.target.value; save(); });
   $("testBtn").addEventListener("click", () => { if (device) api("/api/test", "").then(applyServerState).catch(() => {}); });
   syncTop();
@@ -326,7 +334,8 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   // ---------- lane cards ----------
   const lanesEl = $("lanes");
   const repsText = (r) => (isFinite(r) ? String(r) : "∞");
-  const setText = (l) => `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} hold ${fmt(l.hold, l.hold % 1 !== 0)}`;
+  const fmtHold = (v) => (v < 60 ? (v % 1 ? v.toFixed(1) : String(v)) : fmt(v, v % 1 !== 0));
+  const setText = (l) => `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} hold ${l.repHolds && l.repHolds.length ? l.repHolds.map(fmtHold).join(",") : fmt(l.hold, l.hold % 1 !== 0)}`;
 
   function renderCards() {
     lanesEl.innerHTML = "";
@@ -349,7 +358,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
           <button class="btn small" id="l${i}-apply">Apply</button>
         </div>
         <div class="tiles">
-          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${fmtShort(l.hold)}"><small>hold time per repeat</small></label>
+          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${l.repHolds.length ? "varies" : fmtShort(l.hold)}"${l.repHolds.length ? " disabled" : ""}><small>${l.repHolds.length ? "using pace by repeat" : "hold time per repeat"}</small></label>
           <label class="tile"><span class="lbl">Interval</span><input type="text" id="l${i}-interval" value="${fmtShort(l.interval)}"><small>swim + rest</small></label>
           <label class="tile"><span class="lbl">Distance</span><input type="text" id="l${i}-dist" inputmode="numeric" value="${l.dist}"><small>yards per repeat</small></label>
           <label class="tile"><span class="lbl">Reps</span><input type="text" id="l${i}-reps" value="${repsText(l.reps)}"><small>rounds (∞ = keeps going)</small></label>
@@ -359,6 +368,20 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         <details class="swimmers"${Object.keys(l.overrides).length ? " open" : ""}>
           <summary>Swimmers: custom pace per swimmer</summary>
           <div class="sw-list">${swRows}</div>
+        </details>
+        <details class="swimmers"${l.repHolds.length ? " open" : ""}>
+          <summary>Pace by repeat: broken 200 IM, descend sets</summary>
+          <div class="race">
+            <p class="meta">A different hold for each repeat, all leaving on the Interval. Broken 200 IM: 4x50 on 1:00 with <code>29, 31, 35, 30</code> (fly, back, breast, free). If there are more reps than times, the list starts over. Everyone in the lane uses these times unless they have race splits.</p>
+            <label class="field"><span class="lbl">Hold for each repeat</span>
+              <input type="text" class="mono" id="l${i}-rh" value="${l.repHolds.map(fmtHold).join(", ")}" placeholder="29, 31, 35, 30"></label>
+            <div class="race-row">
+              <button class="btn small primary" id="l${i}-rhsave">Use these times</button>
+              <button class="btn small" id="l${i}-im">Broken 200 IM (4x50 on 1:00)</button>
+              <button class="btn small" id="l${i}-rhclear">Turn off</button>
+              <span class="meta" id="l${i}-rhsum"></span>
+            </div>
+          </div>
         </details>
         <details class="swimmers"${Object.keys(l.splits).length ? " open" : ""}>
           <summary>Race pace: different split for every 25</summary>
@@ -440,14 +463,37 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       });
       $(`l${i}-sclear`).addEventListener("click", () => { const k = rsw.value; delete l.splits[k]; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change")); });
       loadSw();
+      const rhIn = $(`l${i}-rh`), rhSum = $(`l${i}-rhsum`);
+      const parseList = (txt) => txt.split(/[\s,]+/).filter(Boolean).map((v) => parseTime(v));
+      const showRh = () => {
+        const v = parseList(rhIn.value);
+        if (!v.length || !v.every((x) => x > 0)) { rhSum.textContent = v.length ? "Use numbers like 29 or 1:05.5" : ""; return; }
+        rhSum.textContent = `${v.length} times · total ${fmt(v.reduce((a, b) => a + b, 0), true)}`;
+      };
+      rhIn.addEventListener("input", showRh); showRh();
+      const useRh = () => {
+        const v = parseList(rhIn.value);
+        if (!v.length || !v.every((x) => x > 0)) { rhSum.textContent = "Enter times like 29, 31, 35, 30 first."; return false; }
+        if (v.length > 20) { rhSum.textContent = "20 times at most."; return false; }
+        l.repHolds = v; return true;
+      };
+      $(`l${i}-rhsave`).addEventListener("click", () => { if (useRh()) { save(); renderCards(); } });
+      $(`l${i}-im`).addEventListener("click", () => {
+        if (!rhIn.value.trim()) rhIn.value = "29, 31, 35, 30";
+        if (!useRh()) return;
+        l.reps = 4; l.dist = 50; l.interval = 60; save(); renderCards();
+      });
+      $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; save(); renderCards(); });
       const apply = () => {
         const s = $(`l${i}-quick`).value;
         const rx = s.match(/(\d*)\s*[x×]\s*(\d+)/i);
         const iv = s.match(/(?:@|\bon)\s*(\d*:\d{1,2}(?:\.\d)?|\d+)/i);
-        const hd = s.match(/(?:hold|pace)\s*(\d*:\d{1,2}(?:\.\d)?|\d+)/i);
+        const hd = s.match(/(?:hold|pace)\s*(\d*:\d{1,2}(?:\.\d)?|\d+(?:\.\d)?)/i);
+        const hl = s.match(/(?:hold|pace)\s*((?:\d*:?\d+(?:\.\d)?\s*,\s*)+\d*:?\d+(?:\.\d)?)/i);
         if (rx) { l.reps = rx[1] ? parseInt(rx[1]) : Infinity; l.dist = parseInt(rx[2]); }
         if (iv) l.interval = parseTime(iv[1]);
-        if (hd) l.hold = parseTime(hd[1]);
+        if (hl) l.repHolds = hl[1].split(",").map((v) => parseTime(v)).filter((v) => v > 0).slice(0, 20);
+        else if (hd) { l.hold = parseTime(hd[1]); l.repHolds = []; }
         save(); renderCards();
       };
       $(`l${i}-apply`).addEventListener("click", apply);
@@ -457,15 +503,19 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   }
   function updateMeta(i) {
     const l = state.lanes[i];
-    const yps = l.dist / l.hold;
-    const per100 = (l.hold / l.dist) * 100;
+    const rh = l.repHolds || [];
+    const avgHold = rh.length ? rh.reduce((a, b) => a + b, 0) / rh.length : l.hold;
+    const yps = l.dist / avgHold;
+    const per100 = (avgHold / l.dist) * 100;
     $(`l${i}-readout`).innerHTML = `
       <div><span class="lbl">Speed</span><b>${yps.toFixed(2)} yd/s</b></div>
       <div><span class="lbl">Pace /100yd</span><b>${fmt(per100, per100 % 1 > 0.05)}</b></div>
-      <div><span class="lbl">Rest</span><b>${fmtShort(Math.max(0, Math.round((l.interval - l.hold) * 10) / 10))}</b></div>
+      <div><span class="lbl">${rh.length ? "Rest (avg)" : "Rest"}</span><b>${fmtShort(Math.max(0, Math.round((l.interval - avgHold) * 10) / 10))}</b></div>
       <div><span class="lbl">Total</span><b>${isFinite(l.reps) ? l.reps * l.dist + " yd" : "∞"}</b></div>`;
     const problems = [];
-    for (let k = 0; k < l.swimmers; k++) if (swimmerHold(l, k) >= l.interval) { problems.push(`Swimmer ${k + 1}'s hold (${fmt(swimmerHold(l, k), true)}) is as long as the ${fmt(l.interval)} interval, so they get no rest.`); break; }
+    const nCheck = Math.max(1, rh.length);
+    if (rh.length && Object.keys(l.overrides).length) problems.push("Pace by repeat is on, so the custom swimmer holds are not used.");
+    for (let k = 0; k < l.swimmers; k++) for (let r = 0; r < nCheck; r++) if (swimmerHold(l, k, r) >= l.interval) { problems.push(`Swimmer ${k + 1}'s hold${rh.length ? " on repeat " + (r + 1) : ""} (${fmt(swimmerHold(l, k, r), true)}) is as long as the ${fmt(l.interval)} interval, so they get no rest.`); break; }
     if (l.dist % L !== 0) problems.push(`${l.dist} isn't a multiple of 25, so repeats end mid-pool.`);
     if (l.swimmers > 1 && l.spacing * (l.swimmers - 1) >= l.interval) problems.push(`The last swimmer leaves ${fmt(l.spacing * (l.swimmers - 1))} after the first, which is at or past the ${fmt(l.interval)} interval.`);
     const w = $(`l${i}-warn`); w.hidden = !problems.length; w.textContent = problems.join(" ");
@@ -482,14 +532,14 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     H = state.lanes.length * laneH() + 12;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    $("ledInfo").textContent = `${state.ledsPerLane} LEDs per lane`;
+    $("ledInfo").textContent = poolN() < state.ledsPerLane ? `${poolN()} of ${state.ledsPerLane} LEDs used` : `${state.ledsPerLane} LEDs per lane`;
   }
   new ResizeObserver(resize).observe(cv.parentElement);
 
   function draw() {
     const lh = laneH();
     const wallW = 12, x0 = wallW + 8, x1 = W - wallW - 8, span = x1 - x0;
-    const nLed = state.ledsPerLane;
+    const nLed = poolN();
     const step = span / (nLed - 1), unitPx = span / L;
     const col = { water: css("--water"), water2: css("--water-2"), tile: css("--tile-line"), wall: css("--wall"), ra: css("--rope-a"), rb: css("--rope-b") };
 
@@ -558,7 +608,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         let txt;
         if (s.phase === "ready") txt = `goes in ${fmt(s.wait, true)}`;
         else if (s.phase === "swim") txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · ${fmt(s.e, true)} of ${fmt(s.hold, true)}` + (s.split ? ` · 25 #${s.seg + 1}/${s.nSeg} @ ${s.split.toFixed(1)}` : ` · ${Math.floor((s.e / s.hold) * l.dist)} yd`);
-        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}`;
+        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}` + (l.repHolds && l.repHolds.length && !validSplits(l, k) ? ` · hold ${fmt(s.next, true)}` : "");
         else txt = `done · ${l.reps * l.dist} yd`;
         html += `<div><span class="dot" style="background:${COLORS[k]}"></span><span>S${k + 1}</span><span>${txt}</span></div>`;
       }
@@ -579,7 +629,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   // The controller's saved setup wins over this phone's copy.
   api("/api/config").then((cfg) => {
     if (cfg && Array.isArray(cfg.lanes) && cfg.lanes.length) {
-      cfg.lanes.forEach((l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; });
+      cfg.lanes.forEach(fixLane);
       state = { ...state, ...cfg }; state.lanes = state.lanes.slice(0, MAX_LANES);
       syncTop(); renderCards(); resize();
     }
