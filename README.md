@@ -41,6 +41,15 @@ GitHub builds the code automatically every time a file here changes (see the **A
 3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels) and tap **Run wiring test**.
 4. Strip layout (five 5 m reels joined end to end): **LEDs per meter** 60, **LEDs per reel** 300, **Gap at joins** 14 (inches of dark connector between reels), **Lights line up at** Far wall. The last LED sits against the far wall and the lights count back from there; LEDs that land on the start wall or deck stay dark. The wiring test lights the whole strand, a different color each yard (red, orange, yellow, green, blue, repeating), so a red yard starts at 0, 5, 10, 15 and 20 yards: check those against the pool markings.
 
+### Pick what the lights run
+
+Each lane card has a **Lights run** picker: **Pace**, **By repeat**, **Race splits** or **Underwater**. The lights run only the mode you pick; the settings for the others stay saved for when you switch back.
+
+- **Pace**: everyone holds the Pace tile, or their own time under **Swimmers** (individual pace).
+- **By repeat**: each repeat holds its own time (broken 200 IM, descend sets).
+- **Race splits**: swimmers with splits follow them; the rest hold Pace.
+- **Underwater**: the light runs the underwater distance off the push-off wall, then goes dark.
+
 ### Pace by repeat (broken 200 IM, descend sets)
 
 On a lane card, open **Pace by repeat** and tap **Broken 200 IM (4x50 on 1:00)**, or type a list in the quick-set box:
