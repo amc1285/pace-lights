@@ -70,6 +70,7 @@ select, input[type="text"] {
 .mono { font-family: var(--font-mono); font-size: .9rem; }
 .seg { display: inline-flex; gap: 6px; }
 .seg button { font: inherit; font-size: .85rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.modes { flex-wrap: wrap; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .btns { display: flex; gap: 8px; margin-left: auto; }
 .btn { font: inherit; font-weight: 600; border-radius: 6px; padding: 8px 16px; cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
@@ -169,6 +170,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
 
   <footer>
     <p>Quick set: <code>10x100 @1:40 hold 1:10</code>. "@" or "on" is the interval (swim + rest), "hold" is the time for each repeat. Use <code>x</code> with no reps, or ∞ in the Reps tile, for a set that keeps going. Underwaters: <code>10x25 @:30 uw 15 at 2.5</code> runs the light 15 yards off the wall at 2.5 yd/s, then it goes dark.</p>
+    <p>Each lane card has a <b>Lights run</b> picker: Pace, By repeat, Race splits or Underwater. The lights run only the one you pick; the settings for the others are kept for when you switch back.</p>
     <p>For race pace, open "Race pace" on a lane, pick a swimmer, enter a goal time and make splits; you can edit any 25 by hand. Change one swimmer's hold under "Swimmers" to give them their own pace in a shared lane. If the phone loses Wi-Fi, the lights keep running; reconnect to "MN-PaceLights" and reopen this page.</p>
   </footer>
 </div>
@@ -187,8 +189,15 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     { name: "Kick", reps: 6, dist: 50, interval: 75, hold: 55, swimmers: 5, spacing: 5, delay: 0 },
     { name: "Sprint", reps: Infinity, dist: 50, interval: 60, hold: 35, swimmers: 3, spacing: 10, delay: 0 }
   ];
-  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5 });
-  const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; };
+  const MODES = [["pace", "Pace"], ["repeat", "By repeat"], ["race", "Race splits"], ["uw", "Underwater"]];
+  const MODE_HELP = {
+    pace: "Everyone holds the Pace tile, or their own time under Swimmers.",
+    repeat: "Each repeat holds its own time from Pace by repeat (broken IM, descend).",
+    race: "Swimmers with race splits follow them; the rest hold Pace.",
+    uw: "The light runs the underwater distance off the push-off wall, then goes dark."
+  };
+  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5, mode: "pace" });
+  const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
 
   let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", colorOrder: "GRB", lanes: [newLane(0)] };
   // ---------- strip layout (same math as the firmware's StripGeo) ----------
@@ -289,18 +298,24 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     return { phase: "rest", rep: r, wait: (r + 1) * l.interval - te, end: posFor((r + 1) * l.dist).x, hold, next: swimmerHold(l, k, r + 1) };
   }
   const validSplits = (l, k) => {
+    if (laneMode(l) !== "race") return null;
     const sp = l.splits && l.splits[k];
     return sp && sp.length === l.dist / L && sp.every((v) => v > 0) ? sp : null;
   };
+  // Which pacing the lane runs, picked on the lane card: "pace" (lane hold, or each
+  // swimmer's own hold), "repeat" (pace by repeat), "race" (race splits), "uw" (underwaters).
+  // Setups saved before the picker existed get it from what they had set.
+  const laneMode = (l) => l.mode || (l.uwYd > 0 ? "uw" : Array.isArray(l.repHolds) && l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace");
   // Underwater kick mode: uwYd yards (0 = off) off the push-off wall at uwSpeed yd/s.
-  const uwOn = (l) => l.uwYd > 0 && l.uwSpeed > 0;
-  // Hold for swimmer k on repeat r: race splits, then pace by repeat, then the swimmer's own hold, then the lane hold.
+  const uwOn = (l) => laneMode(l) === "uw" && l.uwYd > 0 && l.uwSpeed > 0;
+  // Hold for swimmer k on repeat r, by the lane's mode. A swimmer with no race splits, or a
+  // lane with no repeat times, falls back to the swimmer's own hold, then the lane hold.
   const swimmerHold = (l, k, r) => {
     if (uwOn(l)) return l.uwYd / l.uwSpeed;
     const sp = validSplits(l, k);
     if (sp) return sp.reduce((a, b) => a + b, 0);
     const rh = l.repHolds;
-    if (rh && rh.length) return rh[Math.max(0, r || 0) % rh.length];
+    if (laneMode(l) === "repeat" && rh && rh.length) return rh[Math.max(0, r || 0) % rh.length];
     return l.overrides && l.overrides[k] > 0 ? l.overrides[k] : l.hold;
   };
   // Split plans: weights per 25, scaled so the splits add up to the goal time.
@@ -357,22 +372,26 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   const lanesEl = $("lanes");
   const repsText = (r) => (isFinite(r) ? String(r) : "∞");
   const fmtHold = (v) => (v < 60 ? (v % 1 ? v.toFixed(1) : String(v)) : fmt(v, v % 1 !== 0));
-  const setText = (l) => uwOn(l) ? `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} uw ${l.uwYd} at ${l.uwSpeed}` : `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} hold ${l.repHolds && l.repHolds.length ? l.repHolds.map(fmtHold).join(",") : fmt(l.hold, l.hold % 1 !== 0)}`;
+  const setText = (l) => uwOn(l) ? `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} uw ${l.uwYd} at ${l.uwSpeed}` : `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} hold ${laneMode(l) === "repeat" && l.repHolds && l.repHolds.length ? l.repHolds.map(fmtHold).join(",") : fmt(l.hold, l.hold % 1 !== 0)}`;
 
   function renderCards() {
     lanesEl.innerHTML = "";
     state.lanes.forEach((l, i) => {
       const c = document.createElement("div"); c.className = "card";
+      const m = laneMode(l), byRep = m === "repeat" && l.repHolds.length > 0;
       const swRows = Array.from({ length: l.swimmers }, (_, k) => `
         <label class="sw-row"><span class="dot" style="background:${COLORS[k]}"></span>
           <input type="text" class="mono" id="l${i}-sw${k}" placeholder="${fmt(l.hold, l.hold % 1 !== 0)}" value="${l.overrides[k] ? fmt(l.overrides[k], l.overrides[k] % 1 !== 0) : ""}" aria-label="Swimmer ${k + 1} hold time"${validSplits(l, k) ? ` disabled title="Using race splits"` : ""}></label>`).join("");
       const nSeg = l.dist / L;
-      const swOpts = Array.from({ length: l.swimmers }, (_, k) => `<option value="${k}">Swimmer ${k + 1}${validSplits(l, k) ? " (splits set)" : ""}</option>`).join("");
+      const swOpts = Array.from({ length: l.swimmers }, (_, k) => `<option value="${k}">Swimmer ${k + 1}${l.splits[k] && l.splits[k].length ? " (splits set)" : ""}</option>`).join("");
       c.innerHTML = `
         <div class="card-head">
           <span class="lane-no">L${i + 1}</span>
           <input type="text" id="l${i}-name" value="${l.name.replace(/"/g, "&quot;")}" aria-label="Lane ${i + 1} group name">
         </div>
+        <div class="field"><span class="lbl">Lights run</span>
+          <div class="seg modes" role="group" aria-label="Lane ${i + 1} light mode">${MODES.map(([v, t]) => `<button type="button" id="l${i}-mode-${v}" aria-pressed="${m === v}">${t}</button>`).join("")}</div>
+          <span class="meta">${MODE_HELP[m]}</span></div>
         <div class="strip" aria-hidden="true">${Array.from({ length: l.swimmers }, (_, k) => `<i style="background:${COLORS[k]}"></i>`).join("")}</div>
         <div class="readout" id="l${i}-readout"></div>
         <div class="quick">
@@ -380,18 +399,18 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
           <button class="btn small" id="l${i}-apply">Apply</button>
         </div>
         <div class="tiles">
-          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${uwOn(l) ? l.uwSpeed + " yd/s" : l.repHolds.length ? "varies" : fmtShort(l.hold)}"${uwOn(l) || l.repHolds.length ? " disabled" : ""}><small>${uwOn(l) ? "underwater, " + l.uwYd + " yd" : l.repHolds.length ? "using pace by repeat" : "hold time per repeat"}</small></label>
+          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${uwOn(l) ? l.uwSpeed + " yd/s" : byRep ? "varies" : fmtShort(l.hold)}"${uwOn(l) || byRep ? " disabled" : ""}><small>${uwOn(l) ? "underwater, " + l.uwYd + " yd" : byRep ? "using pace by repeat" : "hold time per repeat"}</small></label>
           <label class="tile"><span class="lbl">Interval</span><input type="text" id="l${i}-interval" value="${fmtShort(l.interval)}"><small>swim + rest</small></label>
           <label class="tile"><span class="lbl">Distance</span><input type="text" id="l${i}-dist" inputmode="numeric" value="${l.dist}"><small>yards per repeat</small></label>
           <label class="tile"><span class="lbl">Reps</span><input type="text" id="l${i}-reps" value="${repsText(l.reps)}"><small>rounds (∞ = keeps going)</small></label>
           <label class="tile"><span class="lbl">Swimmers</span><input type="text" id="l${i}-swimmers" inputmode="numeric" value="${l.swimmers}"><small>in lane (1–${MAX_SWIMMERS})</small></label>
           <label class="tile"><span class="lbl">Spacing</span><input type="text" id="l${i}-spacing" value="${fmtShort(l.spacing)}"><small>between starts</small></label>
         </div>
-        <details class="swimmers"${Object.keys(l.overrides).length ? " open" : ""}>
+        <details class="swimmers"${m === "pace" && Object.keys(l.overrides).length ? " open" : ""}>
           <summary>Swimmers: custom pace per swimmer</summary>
           <div class="sw-list">${swRows}</div>
         </details>
-        <details class="swimmers"${uwOn(l) ? " open" : ""}>
+        <details class="swimmers"${m === "uw" ? " open" : ""}>
           <summary>Underwaters: light off the push-off wall</summary>
           <div class="race">
             <p class="meta">The light leaves the wall at the speed you set, runs the underwater distance and goes dark at the breakout. Swimmers finish the length on their own, and the next repeat leaves on the interval. Distance 25 alternates walls; Distance 50 pushes off the start wall every time. While this is on it replaces the swim pace for everyone in the lane.</p>
@@ -405,12 +424,12 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
             </div>
             <div class="race-row">
               <button class="btn small primary" id="l${i}-uwsave">${uwOn(l) ? "Update underwaters" : "Use underwaters"}</button>
-              <button class="btn small" id="l${i}-uwoff"${uwOn(l) ? "" : " disabled"}>Turn off</button>
+              <button class="btn small" id="l${i}-uwoff"${m === "uw" ? "" : " disabled"}>Turn off</button>
               <span class="meta" id="l${i}-uwsum"></span>
             </div>
           </div>
         </details>
-        <details class="swimmers"${l.repHolds.length ? " open" : ""}>
+        <details class="swimmers"${m === "repeat" ? " open" : ""}>
           <summary>Pace by repeat: broken 200 IM, descend sets</summary>
           <div class="race">
             <p class="meta">A different hold for each repeat, all leaving on the interval. Broken 200 IM: hold <code>29, 31, 35, 30</code> (fly, back, breast, free) on <code>1:00</code>. If there are more reps than times, the list starts over. Everyone in the lane uses these times unless they have race splits.</p>
@@ -428,7 +447,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
             </div>
           </div>
         </details>
-        <details class="swimmers"${Object.keys(l.splits).length ? " open" : ""}>
+        <details class="swimmers"${m === "race" ? " open" : ""}>
           <summary>Race pace: different split for every 25</summary>
           <div class="race">
             <p class="meta">Gives one swimmer a split for each 25 of the ${l.dist}-yard repeat (${Number.isInteger(nSeg) ? nSeg : "?"} splits). For a 500 race plan, set Distance to 500 and Reps to 1.</p>
@@ -482,6 +501,11 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       ["hold", "interval", "dist", "reps", "spacing"].forEach((k) => $(`l${i}-${k}`).addEventListener("change", () => upd(true)));
       $(`l${i}-swimmers`).addEventListener("change", () => upd(true));
       for (let k = 0; k < l.swimmers; k++) $(`l${i}-sw${k}`).addEventListener("change", () => upd(false));
+      MODES.forEach(([v]) => $(`l${i}-mode-${v}`).addEventListener("click", () => {
+        l.mode = v;
+        if (v === "uw" && !(l.uwYd > 0)) l.uwYd = 15;
+        save(); renderCards();
+      }));
       $(`l${i}-name`).addEventListener("input", (e) => { l.name = e.target.value; save(); });
       const rsw = $(`l${i}-rsw`), ta = $(`l${i}-splits`), ssum = $(`l${i}-ssum`);
       const parseSplits = () => ta.value.split(/[\s,]+/).filter(Boolean).map((v) => parseTime(v));
@@ -504,9 +528,9 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       $(`l${i}-ssave`).addEventListener("click", () => {
         const sp = parseSplits();
         if (sp.length !== nSeg || !sp.every((v) => v > 0)) { ssum.textContent = `Need exactly ${nSeg} splits for a ${l.dist}; you have ${sp.length}.`; return; }
-        const k = rsw.value; l.splits[k] = sp; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change"));
+        const k = rsw.value; l.splits[k] = sp; l.mode = "race"; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change"));
       });
-      $(`l${i}-sclear`).addEventListener("click", () => { const k = rsw.value; delete l.splits[k]; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change")); });
+      $(`l${i}-sclear`).addEventListener("click", () => { const k = rsw.value; delete l.splits[k]; if (!Object.keys(l.splits).length && l.mode === "race") l.mode = "pace"; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change")); });
       loadSw();
       const rhIn = $(`l${i}-rh`), rhSum = $(`l${i}-rhsum`);
       const parseList = (txt) => txt.split(/[\s,]+/).filter(Boolean).map((v) => parseTime(v));
@@ -524,7 +548,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         if (!(iv > 0)) { rhSum.textContent = "Enter an interval like 1:00."; return false; }
         const slow = v.find((x) => x >= iv);
         if (slow) { rhSum.textContent = `${fmtHold(slow)} is as long as the ${fmt(iv)} interval, so there's no rest.`; return false; }
-        l.repHolds = v; l.interval = iv; return true;
+        l.repHolds = v; l.interval = iv; l.mode = "repeat"; return true;
       };
       $(`l${i}-rhsave`).addEventListener("click", () => { if (useRh()) { save(); renderCards(); } });
       $(`l${i}-im`).addEventListener("click", () => {
@@ -533,7 +557,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         if (!useRh()) return;
         l.reps = 4; l.dist = 50; save(); renderCards();
       });
-      $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; save(); renderCards(); });
+      $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; if (l.mode === "repeat") l.mode = "pace"; save(); renderCards(); });
       const uwY = $(`l${i}-uwyd`), uwS = $(`l${i}-uwsp`), uwSum = $(`l${i}-uwsum`);
       const showUw = () => {
         const y = parseFloat(uwY.value), v = parseFloat(uwS.value);
@@ -548,9 +572,9 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         if (!(y > 0 && y <= 15) || !(v >= 0.5 && v <= 6)) { showUw(); return; }
         if (!(iv > 0)) { uwSum.textContent = "Enter an interval like 0:30."; return; }
         if (y / v >= iv) { uwSum.textContent = `${(y / v).toFixed(2)} s underwater is as long as the ${fmt(iv)} interval.`; return; }
-        l.uwYd = y; l.uwSpeed = v; l.interval = iv; save(); renderCards();
+        l.uwYd = y; l.uwSpeed = v; l.interval = iv; l.mode = "uw"; save(); renderCards();
       });
-      $(`l${i}-uwoff`).addEventListener("click", () => { l.uwYd = 0; save(); renderCards(); });
+      $(`l${i}-uwoff`).addEventListener("click", () => { l.mode = "pace"; save(); renderCards(); });
       const apply = () => {
         const s = $(`l${i}-quick`).value;
         const rx = s.match(/(\d*)\s*[x×]\s*(\d+)/i);
@@ -560,10 +584,9 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         if (rx) { l.reps = rx[1] ? parseInt(rx[1]) : Infinity; l.dist = parseInt(rx[2]); }
         if (iv) l.interval = parseTime(iv[1]);
         const uw = s.match(/\b(?:uw|underwaters?)\s*(\d+(?:\.\d+)?)\s*(?:yd|y|yards)?\s*(?:at|@)\s*(\d+(?:\.\d+)?)/i);
-        if (uw && +uw[1] > 0 && +uw[2] >= 0.5) { l.uwYd = Math.min(15, +uw[1]); l.uwSpeed = Math.min(6, +uw[2]); }
-        else if (hd || hl) l.uwYd = 0;
-        if (hl) l.repHolds = hl[1].split(",").map((v) => parseTime(v)).filter((v) => v > 0).slice(0, 20);
-        else if (hd) { l.hold = parseTime(hd[1]); l.repHolds = []; }
+        if (uw && +uw[1] > 0 && +uw[2] >= 0.5) { l.uwYd = Math.min(15, +uw[1]); l.uwSpeed = Math.min(6, +uw[2]); l.mode = "uw"; }
+        else if (hl) { l.repHolds = hl[1].split(",").map((v) => parseTime(v)).filter((v) => v > 0).slice(0, 20); l.mode = "repeat"; }
+        else if (hd) { l.hold = parseTime(hd[1]); l.mode = "pace"; }
         save(); renderCards();
       };
       $(`l${i}-apply`).addEventListener("click", apply);
@@ -588,7 +611,8 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       const w = $(`l${i}-warn`); w.hidden = !problems.length; w.textContent = problems.join(" ");
       return;
     }
-    const rh = l.repHolds || [];
+    const m = laneMode(l);
+    const rh = m === "repeat" ? l.repHolds || [] : [];
     const avgHold = rh.length ? rh.reduce((a, b) => a + b, 0) / rh.length : l.hold;
     const yps = l.dist / avgHold;
     const per100 = (avgHold / l.dist) * 100;
@@ -598,6 +622,9 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       <div><span class="lbl">${rh.length ? "Rest (avg)" : "Rest"}</span><b>${fmtShort(Math.max(0, Math.round((l.interval - avgHold) * 10) / 10))}</b></div>
       <div><span class="lbl">Total</span><b>${isFinite(l.reps) ? l.reps * l.dist + " yd" : "∞"}</b></div>`;
     const problems = [];
+    if (m === "repeat" && !rh.length) problems.push("By repeat is picked but there are no repeat times yet: add them under Pace by repeat. Until then everyone uses Pace.");
+    if (m === "race" && !Array.from({ length: l.swimmers }, (_, k) => validSplits(l, k)).some(Boolean)) problems.push(`Race splits is picked but no swimmer has ${l.dist / L} splits for this ${l.dist} yet: add them under Race pace. Until then everyone uses Pace.`);
+    if (m === "uw" && !uwOn(l)) problems.push("Underwater is picked but the distance or speed isn't set: open Underwaters.");
     const nCheck = Math.max(1, rh.length);
     if (rh.length && Object.keys(l.overrides).length) problems.push("Pace by repeat is on, so the custom swimmer holds are not used.");
     for (let k = 0; k < l.swimmers; k++) for (let r = 0; r < nCheck; r++) if (swimmerHold(l, k, r) >= l.interval) { problems.push(`Swimmer ${k + 1}'s hold${rh.length ? " on repeat " + (r + 1) : ""} (${fmt(swimmerHold(l, k, r), true)}) is as long as the ${fmt(l.interval)} interval, so they get no rest.`); break; }
@@ -697,7 +724,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         if (s.phase === "ready") txt = `goes in ${fmt(s.wait, true)}`;
         else if (s.phase === "swim" && s.uw !== undefined) txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · underwater ${s.uw.toFixed(1)} of ${l.uwYd} yd`;
         else if (s.phase === "swim") txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · ${fmt(s.e, true)} of ${fmt(s.hold, true)}` + (s.split ? ` · 25 #${s.seg + 1}/${s.nSeg} @ ${s.split.toFixed(1)}` : ` · ${Math.floor((s.e / s.hold) * l.dist)} yd`);
-        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}` + (l.repHolds && l.repHolds.length && !validSplits(l, k) ? ` · hold ${fmt(s.next, true)}` : "");
+        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}` + (laneMode(l) === "repeat" && l.repHolds && l.repHolds.length ? ` · hold ${fmt(s.next, true)}` : "");
         else txt = `done · ${l.reps * l.dist} yd`;
         html += `<div><span class="dot" style="background:${COLORS[k]}"></span><span>S${k + 1}</span><span>${txt}</span></div>`;
       }
