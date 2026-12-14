@@ -70,7 +70,6 @@ bool running = false;
 float tBase = LEAD_IN;
 uint32_t msBase = 0;
 uint32_t testUntil = 0;
-uint32_t testStart = 0;
 
 float clockNow() {
   return running ? tBase + (millis() - msBase) / 1000.0f : tBase;
@@ -146,27 +145,25 @@ void drawLane(int i, float t) {
   }
 }
 
-// Wiring test: first 10 LEDs red, next 10 green, next 10 blue (checks color
-// order), then a white dot runs from the start wall to the far wall (checks
-// direction and LED count).
+// Wiring test: the whole strand lights up, a different color each yard.
+// Five colors repeat (red, orange, yellow, green, blue), so a red yard starts
+// at 0, 5, 10, 15 and 20 yd: yard 1 is red at the start wall and the last yard
+// at the far wall is blue. If yard 1 isn't red, change Color order. LEDs that
+// land off the pool (up a wall, on the deck) glow dim white so the whole strand shows.
+// Colors are dimmed on purpose: a whole 25 m strand at full brightness draws far
+// more than the 7.5 A fuse.
+const CRGB YARD_COLORS[5] = {CRGB(110, 0, 0), CRGB(110, 40, 0), CRGB(85, 75, 0), CRGB(0, 110, 0), CRGB(0, 0, 110)};
 void drawTest() {
-  float f = fmodf((millis() - testStart) / 5000.0f, 1.0f);
+  StripGeo g = geo();
   for (int i = 0; i < MAX_LANES; i++) {
-    fill_solid(leds[i], ledsPerLane, CRGB::Black);
     const Lane &l = lanes[i];
-    for (int q = 0; q < 30 && q < ledsPerLane; q++) {
-      CRGB c = q < 10 ? CRGB::Red : q < 20 ? CRGB::Green : CRGB::Blue;
-      setPx(i, q, c);  // at the strip's data-input end
-    }
-    // A white dot runs the whole strip, every LED, so you can check the count.
-    int qd = (int)lroundf(f * (ledsPerLane - 1));
-    for (int q = qd - 2; q <= qd + 2; q++) setPx(i, q, CRGB::White);
-    // Orange marks at the start wall, every 5 yards, and the far wall: check the strip lines up.
-    StripGeo g = geo();
-    for (int m = 0; m <= 25; m += 5) {
-      int q = (int)lroundf(qApprox(g, uForYd(g, l.reverse, (float)m)));
-      if (q >= 0 && q < ledsPerLane && fabsf(ledYd(g, l.reverse, q) - m) < 0.5f)
-        for (int w = q - 1; w <= q + 1; w++) setPx(i, w, CRGB(255, 140, 0));
+    for (int q = 0; q < ledsPerLane; q++) {
+      float y = ledYd(g, l.reverse, q);
+      if (y < -0.001f || y > POOL_YD + 0.001f) { setPx(i, q, CRGB(18, 18, 18)); continue; }
+      int yard = (int)floorf(y);
+      if (yard > 24) yard = 24;
+      if (yard < 0) yard = 0;
+      setPx(i, q, YARD_COLORS[yard % 5]);
     }
   }
 }
@@ -244,6 +241,9 @@ bool applyConfig(const String &json, String &err) {
       }
       l.nRepHolds = (uint8_t)n;
     }
+    // Underwater kick off the push-off wall: uwYd yards (0 = off) at uwSpeed yd/s
+    l.uwYd = constrain(numOr(o["uwYd"], 0), 0.0f, 15.0f);
+    l.uwSpeed = constrain(numOr(o["uwSpeed"], 2.5f), 0.5f, 6.0f);
   }
   FastLED.setBrightness(brightness);
   configJson = json;
@@ -315,7 +315,7 @@ void setupRoutes() {
     sendJson(stateJson(), 200);
   });
   server.on("/api/test", HTTP_POST, []() {
-    testStart = millis(); testUntil = millis() + 15000;
+    testUntil = millis() + 15000;
     sendJson(stateJson(), 200);
   });
   // Captive portal: any other address goes to the control page.

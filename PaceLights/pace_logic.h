@@ -26,6 +26,11 @@ struct Lane {
   // repeat 2 holds repHolds[1], ... then the list starts over. 0 entries = off.
   uint8_t nRepHolds;
   float repHolds[MAX_REP_HOLDS];
+  // Underwater kick: the light leaves the push-off wall at uwSpeed yd/s, runs
+  // uwYd yards (up to 15) and goes dark at the breakout until the next send-off.
+  // uwYd 0 = off. When on, it replaces the swim pace for everyone in the lane.
+  float uwYd;
+  float uwSpeed;
 };
 
 enum Phase { READY, SWIM, REST, DONE };
@@ -51,7 +56,10 @@ inline bool hasSplits(const Lane &l, int k) {
 
 // Hold time for swimmer k on repeat r (0-based). Order: race splits, then
 // pace by repeat, then the swimmer's own hold, then the lane hold.
+inline bool uwOn(const Lane &l) { return l.uwYd > 0 && l.uwSpeed > 0; }
+
 inline float swimmerHold(const Lane &l, int k, int r) {
+  if (uwOn(l)) return l.uwYd / l.uwSpeed;
   if (hasSplits(l, k)) {
     float s = 0;
     for (int j = 0; j < l.nSplits[k]; j++) s += l.splits[k][j];
@@ -71,6 +79,15 @@ inline SwimState swimmerState(const Lane &l, int k, float t) {
   float hold = swimmerHold(l, k, r);
   float e = te - r * l.interval;
   if (e < hold) {
+    s.phase = SWIM;
+    if (uwOn(l)) {          // underwater: out from the wall this repeat leaves from
+      float x0; int d0;
+      posFor((float)r * l.dist, x0, d0);
+      float u = e * l.uwSpeed;
+      if (u > l.uwYd) u = l.uwYd;
+      s.x = x0 + d0 * u; s.dir = d0;
+      return s;
+    }
     float D;
     if (hasSplits(l, k)) {
       float c = 0; int j = 0;
@@ -81,7 +98,6 @@ inline SwimState swimmerState(const Lane &l, int k, float t) {
     } else {
       D = (float)r * l.dist + (e / hold) * l.dist;
     }
-    s.phase = SWIM;
     posFor(D, s.x, s.dir);
     return s;
   }
