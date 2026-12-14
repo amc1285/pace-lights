@@ -244,6 +244,17 @@ bool applyConfig(const String &json, String &err) {
     // Underwater kick off the push-off wall: uwYd yards (0 = off) at uwSpeed yd/s
     l.uwYd = constrain(numOr(o["uwYd"], 0), 0.0f, 15.0f);
     l.uwSpeed = constrain(numOr(o["uwSpeed"], 2.5f), 0.5f, 6.0f);
+    // Which pacing runs. Setups saved before the picker get it from what was set.
+    const char *md = o["mode"] | "";
+    if (!strcmp(md, "pace")) l.mode = MODE_PACE;
+    else if (!strcmp(md, "repeat")) l.mode = MODE_REPEAT;
+    else if (!strcmp(md, "race")) l.mode = MODE_RACE;
+    else if (!strcmp(md, "uw")) l.mode = MODE_UW;
+    else {
+      bool anySplits = false;
+      for (int k = 0; k < MAX_SWIMMERS; k++) if (l.nSplits[k]) anySplits = true;
+      l.mode = l.uwYd > 0 ? MODE_UW : l.nRepHolds ? MODE_REPEAT : anySplits ? MODE_RACE : MODE_PACE;
+    }
   }
   FastLED.setBrightness(brightness);
   configJson = json;
@@ -329,7 +340,7 @@ void setupRoutes() {
 // Build with WOKWI_DEMO defined to run in the Wokwi online simulator: shorter
 // strips, a preset 2-lane workout, and the clock starts by itself.
 #ifdef WOKWI_DEMO
-const char *DEMO_CONFIG = "{\"lightLen\":2,\"brightness\":160,\"ledsPerLane\":100,\"colorOrder\":\"GRB\",\"lanes\":[{\"name\":\"State\",\"reps\":10,\"dist\":100,\"interval\":100,\"hold\":70,\"swimmers\":4,\"spacing\":5,\"delay\":0,\"overrides\":{\"2\":75},\"splits\":{}},{\"name\":\"Race 500\",\"reps\":1,\"dist\":500,\"interval\":480,\"hold\":330,\"swimmers\":2,\"spacing\":10,\"delay\":0,\"overrides\":{},\"splits\":{\"0\":[14.1,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.6,15.6,15.6,15.6,15.6,15.5,15.3,15.2,14.9]}}]}";
+const char *DEMO_CONFIG = "{\"lightLen\":2,\"brightness\":160,\"ledsPerLane\":100,\"colorOrder\":\"GRB\",\"lanes\":[{\"name\":\"State\",\"reps\":10,\"dist\":100,\"interval\":100,\"hold\":70,\"swimmers\":4,\"spacing\":5,\"delay\":0,\"overrides\":{\"2\":75},\"splits\":{}},{\"name\":\"Race 500\",\"reps\":1,\"dist\":500,\"interval\":480,\"hold\":330,\"swimmers\":2,\"spacing\":10,\"delay\":0,\"mode\":\"race\",\"overrides\":{},\"splits\":{\"0\":[14.1,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.6,15.6,15.6,15.6,15.6,15.5,15.3,15.2,14.9]}}]}";
 
 void demoReport() {
   static int lastSec = -999;

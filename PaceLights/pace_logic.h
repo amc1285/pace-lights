@@ -10,6 +10,9 @@
 
 static const float POOL_YD = 25.0f;
 
+// Which pacing a lane runs (picked on the lane card).
+enum LaneMode : uint8_t { MODE_PACE = 0, MODE_REPEAT = 1, MODE_RACE = 2, MODE_UW = 3 };
+
 struct Lane {
   int reps;          // -1 = keeps going
   int dist;          // yards per repeat
@@ -31,6 +34,7 @@ struct Lane {
   // uwYd 0 = off. When on, it replaces the swim pace for everyone in the lane.
   float uwYd;
   float uwSpeed;
+  uint8_t mode;      // LaneMode: only that mode's settings are used
 };
 
 enum Phase { READY, SWIM, REST, DONE };
@@ -51,12 +55,13 @@ inline void posFor(float D, float &x, int &dir) {
 }
 
 inline bool hasSplits(const Lane &l, int k) {
-  return l.nSplits[k] > 0 && l.nSplits[k] * 25 == l.dist;
+  return l.mode == MODE_RACE && l.nSplits[k] > 0 && l.nSplits[k] * 25 == l.dist;
 }
 
-// Hold time for swimmer k on repeat r (0-based). Order: race splits, then
-// pace by repeat, then the swimmer's own hold, then the lane hold.
-inline bool uwOn(const Lane &l) { return l.uwYd > 0 && l.uwSpeed > 0; }
+// Hold time for swimmer k on repeat r (0-based), by the lane's mode. A swimmer
+// with no race splits, or a lane with no repeat times, falls back to the
+// swimmer's own hold, then the lane hold.
+inline bool uwOn(const Lane &l) { return l.mode == MODE_UW && l.uwYd > 0 && l.uwSpeed > 0; }
 
 inline float swimmerHold(const Lane &l, int k, int r) {
   if (uwOn(l)) return l.uwYd / l.uwSpeed;
@@ -65,7 +70,7 @@ inline float swimmerHold(const Lane &l, int k, int r) {
     for (int j = 0; j < l.nSplits[k]; j++) s += l.splits[k][j];
     return s;
   }
-  if (l.nRepHolds > 0) return l.repHolds[(r < 0 ? 0 : r) % l.nRepHolds];
+  if (l.mode == MODE_REPEAT && l.nRepHolds > 0) return l.repHolds[(r < 0 ? 0 : r) % l.nRepHolds];
   return l.overrides[k] > 0 ? l.overrides[k] : l.hold;
 }
 
