@@ -25,7 +25,8 @@
 #define MAX_LANES 6
 #define MAX_LEDS_PER_LANE 1600   // 25 yd at 60 LEDs/m is 1372; five 5 m reels are 1500
 
-// Data pins for lanes 1-6. Each goes through the 74AHCT125 level shifter.
+// Data pins for lanes 1-6. Each goes through the 74AHCT125 level shifter
+// (lanes 1-4 on chip 1, lanes 5-6 on chip 2).
 #define PIN_L1 18
 #define PIN_L2 17
 #define PIN_L3 16
@@ -59,6 +60,7 @@ uint8_t numLanes = 1;
 float lightLenYd = 2.0f;
 uint8_t brightness = 100;        // 0-255
 uint16_t ledsPerLane = 686;      // 30 LEDs/m x 22.86 m
+uint16_t laneLeds[MAX_LANES];    // per-lane LED count while lanes are being built up; 0 = ledsPerLane
 // Strip layout (see StripGeo in pace_logic.h). ledsPerM 0 = stretch all LEDs evenly over 25 yd.
 float ledsPerM = 0;              // 60 for 60 LEDs/m strip
 uint16_t ledsPerReel = 0;        // 300 for 5 m reels at 60/m; 0 = no gaps
@@ -68,6 +70,15 @@ char colorOrder[4] = "GRB";
 String configJson;               // last saved config, served back to the page
 
 CRGB leds[MAX_LANES][MAX_LEDS_PER_LANE];
+// What the LED driver was set up with at power-on. Changing lanes or LED counts restarts.
+uint8_t regLanes = 0;
+uint16_t regLeds[MAX_LANES];
+const uint8_t LANE_PINS[MAX_LANES] = {PIN_L1, PIN_L2, PIN_L3, PIN_L4, PIN_L5, PIN_L6};
+
+uint16_t nLeds(int lane) { return laneLeds[lane] ? laneLeds[lane] : ledsPerLane; }
+
+// configJson is read by the Bluetooth task and written by loop(); this keeps them apart.
+SemaphoreHandle_t cfgLock = nullptr;
 
 // ---------------- pace clock ----------------
 bool running = false;
@@ -91,23 +102,23 @@ CRGB orderColor(CRGB c) {
   return CRGB(out[0], out[1], out[2]);
 }
 
-StripGeo geo() {
+StripGeo geo(int lane) {
   StripGeo g;
-  g.n = ledsPerLane;
+  g.n = nLeds(lane);
   if (ledsPerM > 0) {
     g.pitch = 1.0f / (ledsPerM * 0.9144f);   // yards per LED
     g.perReel = ledsPerReel;
     g.gap = gapIn / 36.0f;
     g.far = anchorFar;
   } else {                                   // stretch to fit, as before
-    g.pitch = POOL_YD / (ledsPerLane - 1);
+    g.pitch = POOL_YD / (g.n - 1);
     g.perReel = 0; g.gap = 0; g.far = false;
   }
   return g;
 }
 
 void setPx(int lane, int idx, CRGB c) {
-  if (idx < 0 || idx >= ledsPerLane) return;
+  if (idx < 0 || idx >= nLeds(lane)) return;
   leds[lane][idx] = orderColor(c);
 }
 
@@ -116,11 +127,11 @@ void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead,
   if (b < a) { float tmp = a; a = b; b = tmp; }
   if (a < 0) a = 0;
   if (b > POOL_YD) b = POOL_YD;
-  StripGeo g = geo();
+  StripGeo g = geo(lane);
   float ua = uForYd(g, l.reverse, a), ub = uForYd(g, l.reverse, b);
   if (ua > ub) { float tmp = ua; ua = ub; ub = tmp; }
   int qa = max(0, (int)floorf(qApprox(g, ua)) - 1);
-  int qb = min((int)ledsPerLane - 1, (int)ceilf(qApprox(g, ub)) + 1);
+  int qb = min((int)g.n - 1, (int)ceilf(qApprox(g, ub)) + 1);
   float span = b - a > 0.01f ? b - a : 0.01f;
   for (int q = qa; q <= qb; q++) {
     float u = ledYd(g, l.reverse, q);
@@ -133,7 +144,7 @@ void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead,
 }
 
 void drawLane(int i, float t) {
-  fill_solid(leds[i], ledsPerLane, CRGB::Black);
+  fill_solid(leds[i], nLeds(i), CRGB::Black);
   if (i >= numLanes) return;
   const Lane &l = lanes[i];
   for (int k = l.swimmers - 1; k >= 0; k--) {  // swimmer 1 drawn last, on top
@@ -158,10 +169,10 @@ void drawLane(int i, float t) {
 // more than the 7.5 A fuse.
 const CRGB YARD_COLORS[5] = {CRGB(110, 0, 0), CRGB(110, 40, 0), CRGB(85, 75, 0), CRGB(0, 110, 0), CRGB(0, 0, 110)};
 void drawTest() {
-  StripGeo g = geo();
-  for (int i = 0; i < MAX_LANES; i++) {
+  for (int i = 0; i < numLanes; i++) {
     const Lane &l = lanes[i];
-    for (int q = 0; q < ledsPerLane; q++) {
+    StripGeo g = geo(i);
+    for (int q = 0; q < g.n; q++) {
       float y = ledYd(g, l.reverse, q);
       if (y < -0.001f || y > POOL_YD + 0.001f) { setPx(i, q, CRGB(18, 18, 18)); continue; }
       int yard = (int)floorf(y);
@@ -180,6 +191,7 @@ void setDefaults() {
     memset(&l, 0, sizeof(Lane));
     l.reps = 10; l.dist = 100; l.interval = 100; l.hold = 70;
     l.spacing = 5; l.delay = 0; l.swimmers = 4; l.reverse = false;
+    laneLeds[i] = 0;
   }
   configJson = "";
 }
@@ -194,10 +206,7 @@ bool applyConfig(const String &json, String &err) {
   JsonArray arr = doc["lanes"].as<JsonArray>();
   if (arr.isNull() || arr.size() == 0) { err = "no lanes"; return false; }
 
-  bool needRestart = false;
-  uint16_t newLeds = (uint16_t)constrain((int)numOr(doc["ledsPerLane"], ledsPerLane), 10, MAX_LEDS_PER_LANE);
-  if (newLeds != ledsPerLane) needRestart = true;
-  ledsPerLane = newLeds;
+  ledsPerLane = (uint16_t)constrain((int)numOr(doc["ledsPerLane"], ledsPerLane), 10, MAX_LEDS_PER_LANE);
   ledsPerM = constrain(numOr(doc["ledsPerM"], 0), 0.0f, 200.0f);
   ledsPerReel = (uint16_t)constrain((int)numOr(doc["ledsPerReel"], 0), 0, MAX_LEDS_PER_LANE);
   gapIn = constrain(numOr(doc["gapIn"], 0), 0.0f, 240.0f);
@@ -220,6 +229,8 @@ bool applyConfig(const String &json, String &err) {
     l.delay = max(0.0f, numOr(o["delay"], 0));
     l.swimmers = (uint8_t)constrain((int)numOr(o["swimmers"], 1), 1, MAX_SWIMMERS);
     l.reverse = o["reverse"] | false;
+    int nl = (int)numOr(o["leds"], 0);   // this lane's LED count (0 = LEDs per lane)
+    laneLeds[i] = nl >= 10 ? (uint16_t)min(nl, MAX_LEDS_PER_LANE) : 0;
     JsonObject ov = o["overrides"];
     for (JsonPair p : ov) {
       int k = atoi(p.key().c_str());
@@ -261,7 +272,15 @@ bool applyConfig(const String &json, String &err) {
     }
   }
   FastLED.setBrightness(brightness);
+  if (cfgLock) xSemaphoreTake(cfgLock, portMAX_DELAY);
   configJson = json;
+  if (cfgLock) xSemaphoreGive(cfgLock);
+  // The LED driver is set up once at power-on, so a new lane count or LED count needs a restart.
+  bool needRestart = false;
+  if (regLanes) {
+    if (numLanes != regLanes) needRestart = true;
+    for (int i = 0; i < numLanes && i < regLanes; i++) if (nLeds(i) != regLeds[i]) needRestart = true;
+  }
   return needRestart;
 }
 
@@ -343,7 +362,9 @@ void onBleCmd(BLECharacteristic &c, const BLEConnInfo &) {
   cmd.trim();
   if (cmd.startsWith("cfg?")) {
     int k = cmd.substring(4).toInt();
+    xSemaphoreTake(cfgLock, portMAX_DELAY);
     const String src = configJson.length() ? configJson : String("{}");
+    xSemaphoreGive(cfgLock);
     int from = k * BLE_CHUNK;
     int to = min((int)src.length(), from + BLE_CHUNK);
     String part = from < (int)src.length() ? src.substring(from, to) : String("");
@@ -365,7 +386,12 @@ void onBleCfg(BLECharacteristic &c, const BLEConnInfo &) {
   uint8_t flags = d[0];
   if (flags & 1) bleCfgBuf = "";
   for (size_t i = 1; i < n; i++) bleCfgBuf += (char)d[i];
-  if (flags & 2) { blePendingCfg = bleCfgBuf; bleCfgBuf = ""; bleCfgReady = true; }
+  if (flags & 2) {
+    xSemaphoreTake(cfgLock, portMAX_DELAY);
+    blePendingCfg = bleCfgBuf;
+    xSemaphoreGive(cfgLock);
+    bleCfgBuf = ""; bleCfgReady = true;
+  }
 }
 
 void setupBle() {
@@ -402,11 +428,14 @@ void bleLoop() {
   if (bleCmdReady) { bleCmdReady = false; doCommand(blePendingCmd); }
   if (bleCfgReady) {
     bleCfgReady = false;
+    xSemaphoreTake(cfgLock, portMAX_DELAY);
+    String json = blePendingCfg;
+    xSemaphoreGive(cfgLock);
     String err;
-    bool restart = applyConfig(blePendingCfg, err);
+    bool restart = applyConfig(json, err);
     cfgSeq++;
     if (err.length()) cfgResult = "error: " + err;
-    else { saveConfig(blePendingCfg); cfgResult = restart ? "restart" : "ok"; }
+    else { saveConfig(json); cfgResult = restart ? "restart" : "ok"; }
     bleState.setValue(bleStateJson());
     if (restart && !err.length()) { delay(800); ESP.restart(); }
   }
@@ -421,7 +450,12 @@ void setupRoutes() {
     server.send_P(200, "text/html; charset=utf-8", (const char *)CONTROL_PAGE_GZ, CONTROL_PAGE_GZ_LEN);
   });
   server.on("/api/state", HTTP_GET, []() { sendJson(stateJson(), 200); });
-  server.on("/api/config", HTTP_GET, []() { sendJson(configJson.length() ? configJson : "{}", 200); });
+  server.on("/api/config", HTTP_GET, []() {
+    xSemaphoreTake(cfgLock, portMAX_DELAY);
+    String s = configJson.length() ? configJson : String("{}");
+    xSemaphoreGive(cfgLock);
+    sendJson(s, 200);
+  });
   server.on("/api/config", HTTP_POST, []() {
     String body = server.arg("plain");
     String err;
@@ -468,18 +502,28 @@ void demoReport() {
 // ---------------- setup / loop ----------------
 void setup() {
   Serial.begin(115200);
+  cfgLock = xSemaphoreCreateMutex();
   LittleFS.begin(true);  // formats on first boot
   loadConfig();
 #ifdef WOKWI_DEMO
   { String err; applyConfig(DEMO_CONFIG, err); }
 #endif
 
-  FastLED.addLeds<WS2812B, PIN_L1, RGB>(leds[0], ledsPerLane);
-  FastLED.addLeds<WS2812B, PIN_L2, RGB>(leds[1], ledsPerLane);
-  FastLED.addLeds<WS2812B, PIN_L3, RGB>(leds[2], ledsPerLane);
-  FastLED.addLeds<WS2812B, PIN_L4, RGB>(leds[3], ledsPerLane);
-  FastLED.addLeds<WS2812B, PIN_L5, RGB>(leds[4], ledsPerLane);
-  FastLED.addLeds<WS2812B, PIN_L6, RGB>(leds[5], ledsPerLane);
+  // Only the lanes in use get LED data; the others' pins are held low so the
+  // level shifter's unused inputs don't float.
+  for (int i = 0; i < MAX_LANES; i++) {
+    regLeds[i] = nLeds(i);
+    if (i >= numLanes) { pinMode(LANE_PINS[i], OUTPUT); digitalWrite(LANE_PINS[i], LOW); continue; }
+    switch (i) {
+      case 0: FastLED.addLeds<WS2812B, PIN_L1, RGB>(leds[0], regLeds[0]); break;
+      case 1: FastLED.addLeds<WS2812B, PIN_L2, RGB>(leds[1], regLeds[1]); break;
+      case 2: FastLED.addLeds<WS2812B, PIN_L3, RGB>(leds[2], regLeds[2]); break;
+      case 3: FastLED.addLeds<WS2812B, PIN_L4, RGB>(leds[3], regLeds[3]); break;
+      case 4: FastLED.addLeds<WS2812B, PIN_L5, RGB>(leds[4], regLeds[4]); break;
+      case 5: FastLED.addLeds<WS2812B, PIN_L6, RGB>(leds[5], regLeds[5]); break;
+    }
+  }
+  regLanes = numLanes;
   FastLED.setBrightness(brightness);
   FastLED.setMaxRefreshRate(60);
   FastLED.clear(true);
@@ -519,7 +563,7 @@ void loop() {
     drawTest();
   } else {
     float t = clockNow();
-    for (int i = 0; i < MAX_LANES; i++) drawLane(i, t);
+    for (int i = 0; i < numLanes; i++) drawLane(i, t);
   }
   FastLED.show();
 #ifdef WOKWI_DEMO
