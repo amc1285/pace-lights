@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pace Lights Control</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pace Lights">
+<meta name="theme-color" content="#0b6fa4">
 <style>
 /* Layout: control bar + pace clock, top-down 25-yd pool canvas, one card per lane with set tiles + swimmer list */
 :root {
@@ -109,6 +113,7 @@ details.swimmers summary { cursor: pointer; font-weight: 600; font-size: .9rem; 
 .meta { color: var(--muted); font-size: .8rem; margin: 0; }
 .conn { display: inline-block; font-weight: 600; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; margin-right: 6px; }
 .conn.ok { color: #1f9d55; } .conn.off { color: var(--warn); }
+#bleBtn { margin-right: 8px; vertical-align: 1px; }
 .settings summary { cursor: pointer; font-weight: 600; }
 .settings > * + * { margin-top: 10px; }
 .status { display: flex; flex-direction: column; gap: 4px; font-family: var(--font-mono); font-size: .8rem; background: var(--bg); border-radius: 8px; padding: 8px 10px; font-variant-numeric: tabular-nums; }
@@ -125,7 +130,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   <header>
     <div>
       <h1>Pace Lights Control</h1>
-      <p class="sub"><span class="conn" id="conn">Connecting…</span> Changes save to the lights as you make them. The pool view below mirrors what the lights in the water are showing.</p>
+      <p class="sub"><span class="conn" id="conn">Connecting…</span><button class="btn small" id="bleBtn" hidden>Connect by Bluetooth</button>  Changes save to the lights as you make them. The pool view below mirrors what the lights in the water are showing.</p>
     </div>
     <div class="clock"><small>Pace clock</small><span id="clock">-0:05</span></div>
   </header>
@@ -219,7 +224,81 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   state.lanes = state.lanes.slice(0, MAX_LANES);
   // ---------- talking to the controller ----------
   let device = false, serverT = LEAD_IN, serverAt = 0, serverRunning = false;
-  const api = (path, body) => fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : body, cache: "no-store" }).then((r) => r.json());
+  const httpApi = (path, body) => fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : body, cache: "no-store" }).then((r) => r.json());
+
+  // ---------- Bluetooth (phone app on Android / computer Chrome) ----------
+  // Same actions as the web API, over the ESP32's Bluetooth, so the phone can stay on its own Wi-Fi.
+  const BLE = { svc: "6e5a0001-7f3a-4c1e-9b0a-5ad1e7c0ffee", cmd: "6e5a0002-7f3a-4c1e-9b0a-5ad1e7c0ffee", cfg: "6e5a0003-7f3a-4c1e-9b0a-5ad1e7c0ffee", state: "6e5a0004-7f3a-4c1e-9b0a-5ad1e7c0ffee", out: "6e5a0005-7f3a-4c1e-9b0a-5ad1e7c0ffee" };
+  let ble = null, bleDev = null, bleQ = Promise.resolve();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const bleDo = (fn) => { const p = bleQ.then(fn); bleQ = p.catch(() => {}); return p; };  // one Bluetooth step at a time
+  const bleStateRead = async () => JSON.parse(dec.decode(await ble.state.readValue()));
+  const bleCmd = (c) => ble.cmd.writeValueWithResponse(enc.encode(c));
+  async function bleGetConfig() {
+    const parts = [];
+    for (let k = 0; k < 200; k++) {
+      await bleCmd("cfg?" + k);
+      const v = new Uint8Array((await ble.out.readValue()).buffer);
+      parts.push(v.slice(1));
+      if (v[0] & 2) break;
+    }
+    const all = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+    let o = 0; parts.forEach((p) => { all.set(p, o); o += p.length; });
+    const txt = dec.decode(all);
+    return txt ? JSON.parse(txt) : {};
+  }
+  async function bleSendConfig(json) {
+    const before = (await bleStateRead()).cfgSeq;
+    const b = enc.encode(json), N = 180;
+    for (let i = 0; i === 0 || i < b.length; i += N) {
+      const part = b.slice(i, i + N), m = new Uint8Array(part.length + 1);
+      m[0] = (i === 0 ? 1 : 0) | (i + N >= b.length ? 2 : 0);
+      m.set(part, 1);
+      await ble.cfg.writeValueWithResponse(m);
+    }
+    for (let w = 0; w < 20; w++) {   // wait for the lights to apply it
+      await sleep(150);
+      let st; try { st = await bleStateRead(); } catch (e) { return { ok: true, restart: true }; }
+      if (st.cfgSeq !== before) return st.cfgResult === "restart" ? { ok: true, restart: true } : st.cfgResult.startsWith("error") ? { error: st.cfgResult.slice(7) } : { ok: true };
+    }
+    return { ok: true };
+  }
+  const api = (path, body) => {
+    if (!ble) return httpApi(path, body);
+    return bleDo(async () => {
+      if (path === "/api/state") return bleStateRead();
+      if (path === "/api/config") return body === undefined ? bleGetConfig() : bleSendConfig(body);
+      await bleCmd(path.replace("/api/", ""));
+      await sleep(120);
+      return bleStateRead();
+    });
+  };
+  async function bleAttach(dev) {
+    const srv = await dev.gatt.connect();
+    const svc = await srv.getPrimaryService(BLE.svc);
+    const g = async (u) => svc.getCharacteristic(u);
+    ble = { cmd: await g(BLE.cmd), cfg: await g(BLE.cfg), state: await g(BLE.state), out: await g(BLE.out) };
+    document.getElementById("bleBtn").textContent = "Bluetooth connected";
+    await loadFromDevice();
+  }
+  async function bleConnect() {
+    try {
+      bleDev = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE.svc] }, { namePrefix: "MN-PaceLights" }], optionalServices: [BLE.svc] });
+      bleDev.addEventListener("gattserverdisconnected", async () => {
+        ble = null; setConn(false, "Bluetooth lost, reconnecting");
+        document.getElementById("bleBtn").textContent = "Connect by Bluetooth";
+        for (let tries = 0; tries < 30 && !ble; tries++) {   // the lights restart after some changes
+          await sleep(2000);
+          try { await bleAttach(bleDev); } catch (e) {}
+        }
+      });
+      setConn(false, "Connecting by Bluetooth…");
+      await bleAttach(bleDev);
+    } catch (e) {
+      if (e && e.name !== "NotFoundError") setConn(false, "Bluetooth: " + (e.message || e));
+    }
+  }
   const setConn = (ok, text) => { const c = document.getElementById("conn"); if (!c) return; c.className = "conn " + (ok ? "ok" : "off"); c.textContent = text; };
   let saveTimer = null;
   const save = () => {
@@ -742,15 +821,23 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   renderCards(); resize();
   requestAnimationFrame(frame);
   // The controller's saved setup wins over this phone's copy.
-  api("/api/config").then((cfg) => {
+  async function loadFromDevice() {
+    const cfg = await api("/api/config");
     if (cfg && Array.isArray(cfg.lanes) && cfg.lanes.length) {
       cfg.lanes.forEach(fixLane);
       state = { ...state, ...cfg }; state.lanes = state.lanes.slice(0, MAX_LANES);
       syncTop(); renderCards(); resize();
     }
     return poll();
-  }).catch(() => setConn(false, "Demo mode, not connected"));
+  }
+  loadFromDevice().catch(() => setConn(false, "Demo mode, not connected"));
   setInterval(poll, 1000);
+  // Bluetooth works where the page is https (the installed app), in Chrome on Android, Windows, Mac and Chromebook.
+  if (navigator.bluetooth && location.protocol === "https:") {
+    const bb = document.getElementById("bleBtn");
+    bb.hidden = false;
+    bb.addEventListener("click", () => { if (!ble) bleConnect(); });
+  }
 })();
 </script>
 </body>
