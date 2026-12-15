@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pace Lights</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pace Lights">
+<meta name="theme-color" content="#0b6fa4">
+<style>
+/* Layout: control bar + pace clock, top-down 25-yd pool canvas, one card per lane with set tiles + swimmer list */
+:root {
+  --bg: #f3f6f8;
+  --surface: #ffffff;
+  --tile: #f6f9fb;
+  --fg: #14212b;
+  --muted: #5b6b77;
+  --line: #d6dee4;
+  --accent: #0b6fa4;
+  --accent-fg: #ffffff;
+  --warn: #b5541a;
+  --water: #0f3f63;
+  --water-2: #0c3553;
+  --tile-line: #06131d;
+  --wall: #c9d3da;
+  --rope-a: #e3eef6;
+  --rope-b: #d43a3a;
+  --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c141a; --surface: #131e26; --tile: #0f1920; --fg: #e4ecf1; --muted: #93a4b1; --line: #24343f;
+    --accent: #4fb3e6; --accent-fg: #06141d; --warn: #f0a060;
+    --water: #0a2c46; --water-2: #08243a; --tile-line: #020a10; --wall: #3a4a55;
+    --rope-a: #c8d8e3; --rope-b: #c23535;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c141a; --surface: #131e26; --tile: #0f1920; --fg: #e4ecf1; --muted: #93a4b1; --line: #24343f;
+  --accent: #4fb3e6; --accent-fg: #06141d; --warn: #f0a060;
+  --water: #0a2c46; --water-2: #08243a; --tile-line: #020a10; --wall: #3a4a55;
+  --rope-a: #c8d8e3; --rope-b: #c23535;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+#revList { flex-direction: column; align-items: flex-start; }
+#revList label { display: flex; align-items: center; gap: 8px; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: 2.1rem; letter-spacing: .01em; margin: 0; line-height: 1; text-wrap: balance; }
+.sub { color: var(--muted); margin: 6px 0 0; max-width: 64ch; }
+.clock { font-family: var(--font-display); font-weight: 700; font-size: 3.2rem; line-height: .9; font-variant-numeric: tabular-nums; text-align: right; }
+.clock small { display: block; font-family: var(--font-body); font-weight: 500; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+
+.bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: end; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lbl { font-size: .7rem; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 600; white-space: nowrap; }
+select, input[type="text"] {
+  font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0;
+}
+.mono { font-family: var(--font-mono); font-size: .9rem; }
+.seg { display: inline-flex; gap: 6px; }
+.seg button { font: inherit; font-size: .85rem; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.modes { flex-wrap: wrap; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+.btns { display: flex; gap: 8px; margin-left: auto; }
+.btn { font: inherit; font-weight: 600; border-radius: 6px; padding: 8px 16px; cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); min-width: 92px; }
+.btn.small { padding: 5px 10px; font-size: .85rem; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.pool { border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--water); }
+canvas { display: block; width: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: .82rem; }
+
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card-head { display: flex; align-items: center; gap: 10px; }
+.lane-no { font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; line-height: 1; padding: 4px 8px; border-radius: 6px; background: var(--fg); color: var(--bg); }
+.card-head input { flex: 1; font-weight: 600; }
+.strip { display: flex; gap: 4px; background: #0b0f13; border-radius: 8px; padding: 6px; min-height: 30px; }
+.strip i { flex: 1; border-radius: 3px; max-width: 34px; }
+.quick { display: flex; gap: 6px; }
+.quick input { flex: 1; }
+
+.readout { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.readout b { display: block; font-family: var(--font-display); font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tile { background: var(--tile); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.tile input { font-family: var(--font-display); font-weight: 700; font-size: 1.9rem; line-height: 1.1; padding: 0; border: 0; background: transparent; width: 100%; font-variant-numeric: tabular-nums; }
+.tile small { color: var(--muted); font-size: .78rem; }
+
+details.swimmers summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.sw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 8px; }
+.sw-row { display: flex; align-items: center; gap: 6px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.sw-row input { width: 100%; }
+.race { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.race-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.race textarea { font: inherit; font-family: var(--font-mono); font-size: .85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; resize: vertical; }
+.meta { color: var(--muted); font-size: .8rem; margin: 0; }
+.conn { display: inline-block; font-weight: 600; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; margin-right: 6px; }
+.conn.ok { color: #1f9d55; } .conn.off { color: var(--warn); }
+#bleBtn { margin-right: 8px; vertical-align: 1px; }
+.settings summary { cursor: pointer; font-weight: 600; }
+.settings > * + * { margin-top: 10px; }
+.status { display: flex; flex-direction: column; gap: 4px; font-family: var(--font-mono); font-size: .8rem; background: var(--bg); border-radius: 8px; padding: 8px 10px; font-variant-numeric: tabular-nums; }
+.status div { display: flex; align-items: center; gap: 8px; }
+.warn { color: var(--warn); font-size: .82rem; }
+footer { color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); padding-top: 14px; }
+footer p { margin: 0 0 6px; max-width: 78ch; }
+@media (max-width: 460px) { .clock { font-size: 2.5rem; } .readout { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Pace Lights Control</h1>
+      <p class="sub"><span class="conn" id="conn">Connecting…</span><button class="btn small" id="bleBtn" hidden>Connect by Bluetooth</button>  Changes save to the lights as you make them. The pool view below mirrors what the lights in the water are showing.</p>
+    </div>
+    <div class="clock"><small>Pace clock</small><span id="clock">-0:05</span></div>
+  </header>
+
+  <div class="bar">
+    <div class="field"><span class="lbl">Pool</span><span style="font-weight:600;padding:6px 0">25 yards</span></div>
+    <label class="field"><span class="lbl">Lanes</span><select id="laneCount"></select></label>
+    <label class="field"><span class="lbl">Brightness</span><input type="range" id="bright" min="5" max="255" step="5" style="width:130px"></label>
+    <label class="field"><span class="lbl">Light length (yd)</span><input type="text" class="mono" id="lightLen" inputmode="decimal" style="width:70px"></label>
+    <div class="btns">
+      <button class="btn" id="reset">Reset</button>
+      <button class="btn primary" id="play">Start</button>
+    </div>
+  </div>
+
+  <div class="pool"><canvas id="cv" aria-label="Top-down view of the pool with LED pace lights in each lane"></canvas></div>
+  <div class="legend">
+    <span>Left edge = start wall</span>
+    <span>Each light = one swimmer's target position</span>
+    <span>Blinking block = that swimmer goes in 5 seconds or less</span>
+    <span id="ledInfo"></span>
+  </div>
+
+  <div class="lanes" id="lanes"></div>
+
+  <details class="card settings" id="settings">
+    <summary>Light settings and wiring test</summary>
+    <div class="race-row">
+      <label class="field"><span class="lbl">LEDs per lane</span><input type="text" class="mono" id="ledsPerLane" inputmode="numeric" style="width:90px"></label>
+      <label class="field"><span class="lbl">LEDs per meter</span><input type="text" class="mono" id="ledsPerM" inputmode="numeric" placeholder="fit" style="width:70px"></label>
+      <label class="field"><span class="lbl">LEDs per reel</span><input type="text" class="mono" id="ledsPerReel" inputmode="numeric" placeholder="none" style="width:70px"></label>
+      <label class="field"><span class="lbl">Gap at joins (in)</span><input type="text" class="mono" id="gapIn" inputmode="decimal" placeholder="0" style="width:70px"></label>
+      <label class="field"><span class="lbl">Lights line up at</span><select id="anchor"><option value="start">Start wall (first LED)</option><option value="far">Far wall (last LED)</option></select></label>
+      <label class="field"><span class="lbl">Color order</span><select id="colorOrder">
+        <option>GRB</option><option>RGB</option><option>BRG</option><option>RBG</option><option>GBR</option><option>BGR</option></select></label>
+      <button class="btn small" id="testBtn">Run wiring test</button>
+    </div>
+    <div id="revList" class="race-row"></div>
+    <p class="meta">LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. Strip layout: LEDs per meter (60) lets the lights use real distances; leave it blank to stretch all LEDs evenly over 25 yd. LEDs per reel (300) and Gap at joins (14) skip the dark connector between reels. "Far wall" puts the last LED against the far wall and counts back from there; LEDs that end up on the start wall or deck stay dark. Wiring test (15 seconds): the whole strand lights up, a different color each yard: red, orange, yellow, green, blue, then repeating, so a red yard starts at 0, 5, 10, 15 and 20 yards and the last yard at the far wall is blue. If the first yard isn&#39;t red, change Color order. If red is at the far wall instead, check &quot;Strip cable at far wall&quot; for that lane. LEDs that land on the wall or deck glow dim white.</p>
+  </details>
+
+  <footer>
+    <p>Quick set: <code>10x100 @1:40 hold 1:10</code>. "@" or "on" is the interval (swim + rest), "hold" is the time for each repeat. Use <code>x</code> with no reps, or ∞ in the Reps tile, for a set that keeps going. Underwaters: <code>10x25 @:30 uw 15 at 2.5</code> runs the light 15 yards off the wall at 2.5 yd/s, then it goes dark.</p>
+    <p>Each lane card has a <b>Lights run</b> picker: Pace, By repeat, Race splits or Underwater. The lights run only the one you pick; the settings for the others are kept for when you switch back.</p>
+    <p>For race pace, open "Race pace" on a lane, pick a swimmer, enter a goal time and make splits; you can edit any 25 by hand. Change one swimmer's hold under "Swimmers" to give them their own pace in a shared lane. If the phone loses Wi-Fi, the lights keep running; reconnect to "MN-PaceLights" and reopen this page.</p>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const POOL = { len: 25, unit: "yd", meters: 22.86 };
+  const LEDS_PER_M = 30, MAX_LANES = 6, MAX_SWIMMERS = 10, LEAD_IN = -5;
+  const COLORS = ["#2bff5f", "#ff3b3b", "#ff3bd0", "#38e8ff", "#7cff3a", "#ff2d8f", "#7a5cff", "#ffe23a", "#ff8a2b", "#ffffff"];
+  
+  const DEFAULTS = [
+    { name: "State", reps: 10, dist: 100, interval: 100, hold: 70, swimmers: 4, spacing: 5, delay: 0 },
+    { name: "Varsity", reps: 10, dist: 100, interval: 105, hold: 78, swimmers: 5, spacing: 5, delay: 0 },
+    { name: "JV", reps: 8, dist: 50, interval: 60, hold: 40, swimmers: 6, spacing: 5, delay: 0 },
+    { name: "Distance", reps: 4, dist: 200, interval: 200, hold: 170, swimmers: 4, spacing: 10, delay: 0 },
+    { name: "Kick", reps: 6, dist: 50, interval: 75, hold: 55, swimmers: 5, spacing: 5, delay: 0 },
+    { name: "Sprint", reps: Infinity, dist: 50, interval: 60, hold: 35, swimmers: 3, spacing: 10, delay: 0 }
+  ];
+  const MODES = [["pace", "Pace"], ["repeat", "By repeat"], ["race", "Race splits"], ["uw", "Underwater"]];
+  const MODE_HELP = {
+    pace: "Everyone holds the Pace tile, or their own time under Swimmers.",
+    repeat: "Each repeat holds its own time from Pace by repeat (broken IM, descend).",
+    race: "Swimmers with race splits follow them; the rest hold Pace.",
+    uw: "The light runs the underwater distance off the push-off wall, then goes dark."
+  };
+  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5, mode: "pace" });
+  const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
+
+  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", colorOrder: "GRB", lanes: [newLane(0)] };
+  // ---------- strip layout (same math as the firmware's StripGeo) ----------
+  // Where each LED sits, in yards from the start wall. LEDs outside 0..25 stay dark.
+  const geo = () => {
+    const n = state.ledsPerLane;
+    if (state.ledsPerM > 0) return { n, pitch: 1 / (state.ledsPerM * 0.9144), perReel: state.ledsPerReel || 0, gap: (state.gapIn || 0) / 36, far: state.anchor === "far" };
+    return { n, pitch: 25 / (n - 1), perReel: 0, gap: 0, far: false };
+  };
+  const geoU = (g, q) => q * g.pitch + (g.perReel > 0 ? Math.floor(q / g.perReel) * g.gap : 0);
+  const ledYd = (g, rev, q) => { const u = geoU(g, q), L = geoU(g, g.n - 1); return !rev ? (g.far ? 25 - (L - u) : u) : (g.far ? L - u : 25 - u); };
+  const ledsInPool = (g, rev) => { let c = 0; for (let q = 0; q < g.n; q++) { const y = ledYd(g, rev, q); if (y >= 0 && y <= 25) c++; } return c; };
+  try {
+    const saved = JSON.parse(localStorage.getItem("paceLightsCtl") || "null");
+    if (saved && Array.isArray(saved.lanes) && saved.lanes.length) {
+      saved.lanes.forEach(fixLane);
+      state = { ...state, ...saved };
+    }
+  } catch (e) {}
+  state.lanes = state.lanes.slice(0, MAX_LANES);
+  // ---------- talking to the controller ----------
+  let device = false, serverT = LEAD_IN, serverAt = 0, serverRunning = false;
+  const httpApi = (path, body) => fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : body, cache: "no-store" }).then((r) => r.json());
+
+  // ---------- Bluetooth (phone app on Android / computer Chrome) ----------
+  // Same actions as the web API, over the ESP32's Bluetooth, so the phone can stay on its own Wi-Fi.
+  const BLE = { svc: "6e5a0001-7f3a-4c1e-9b0a-5ad1e7c0ffee", cmd: "6e5a0002-7f3a-4c1e-9b0a-5ad1e7c0ffee", cfg: "6e5a0003-7f3a-4c1e-9b0a-5ad1e7c0ffee", state: "6e5a0004-7f3a-4c1e-9b0a-5ad1e7c0ffee", out: "6e5a0005-7f3a-4c1e-9b0a-5ad1e7c0ffee" };
+  let ble = null, bleDev = null, bleQ = Promise.resolve();
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const bleDo = (fn) => { const p = bleQ.then(fn); bleQ = p.catch(() => {}); return p; };  // one Bluetooth step at a time
+  const bleStateRead = async () => JSON.parse(dec.decode(await ble.state.readValue()));
+  const bleCmd = (c) => ble.cmd.writeValueWithResponse(enc.encode(c));
+  async function bleGetConfig() {
+    const parts = [];
+    for (let k = 0; k < 200; k++) {
+      await bleCmd("cfg?" + k);
+      const v = new Uint8Array((await ble.out.readValue()).buffer);
+      parts.push(v.slice(1));
+      if (v[0] & 2) break;
+    }
+    const all = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+    let o = 0; parts.forEach((p) => { all.set(p, o); o += p.length; });
+    const txt = dec.decode(all);
+    return txt ? JSON.parse(txt) : {};
+  }
+  async function bleSendConfig(json) {
+    const before = (await bleStateRead()).cfgSeq;
+    const b = enc.encode(json), N = 180;
+    for (let i = 0; i === 0 || i < b.length; i += N) {
+      const part = b.slice(i, i + N), m = new Uint8Array(part.length + 1);
+      m[0] = (i === 0 ? 1 : 0) | (i + N >= b.length ? 2 : 0);
+      m.set(part, 1);
+      await ble.cfg.writeValueWithResponse(m);
+    }
+    for (let w = 0; w < 20; w++) {   // wait for the lights to apply it
+      await sleep(150);
+      let st; try { st = await bleStateRead(); } catch (e) { return { ok: true, restart: true }; }
+      if (st.cfgSeq !== before) return st.cfgResult === "restart" ? { ok: true, restart: true } : st.cfgResult.startsWith("error") ? { error: st.cfgResult.slice(7) } : { ok: true };
+    }
+    return { ok: true };
+  }
+  const api = (path, body) => {
+    if (!ble) return httpApi(path, body);
+    return bleDo(async () => {
+      if (path === "/api/state") return bleStateRead();
+      if (path === "/api/config") return body === undefined ? bleGetConfig() : bleSendConfig(body);
+      await bleCmd(path.replace("/api/", ""));
+      await sleep(120);
+      return bleStateRead();
+    });
+  };
+  async function bleAttach(dev) {
+    const srv = await dev.gatt.connect();
+    const svc = await srv.getPrimaryService(BLE.svc);
+    const g = async (u) => svc.getCharacteristic(u);
+    ble = { cmd: await g(BLE.cmd), cfg: await g(BLE.cfg), state: await g(BLE.state), out: await g(BLE.out) };
+    document.getElementById("bleBtn").textContent = "Bluetooth connected";
+    await loadFromDevice();
+  }
+  async function bleConnect() {
+    try {
+      bleDev = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE.svc] }, { namePrefix: "MN-PaceLights" }], optionalServices: [BLE.svc] });
+      bleDev.addEventListener("gattserverdisconnected", async () => {
+        ble = null; setConn(false, "Bluetooth lost, reconnecting");
+        document.getElementById("bleBtn").textContent = "Connect by Bluetooth";
+        for (let tries = 0; tries < 30 && !ble; tries++) {   // the lights restart after some changes
+          await sleep(2000);
+          try { await bleAttach(bleDev); } catch (e) {}
+        }
+      });
+      setConn(false, "Connecting by Bluetooth…");
+      await bleAttach(bleDev);
+    } catch (e) {
+      if (e && e.name !== "NotFoundError") setConn(false, "Bluetooth: " + (e.message || e));
+    }
+  }
+  const setConn = (ok, text) => { const c = document.getElementById("conn"); if (!c) return; c.className = "conn " + (ok ? "ok" : "off"); c.textContent = text; };
+  let saveTimer = null;
+  const save = () => {
+    try { localStorage.setItem("paceLightsCtl", JSON.stringify(state)); } catch (e) {}
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (!device) return;
+      api("/api/config", JSON.stringify(state)).then((r) => {
+        if (r.restart) setConn(false, "Restarting lights…");
+        else if (r.error) setConn(false, "Not saved: " + r.error);
+      }).catch(() => setConn(false, "Not saved, offline"));
+    }, 400);
+  };
+  const applyServerState = (r) => {
+    device = true; serverT = r.t; serverAt = performance.now(); serverRunning = r.running;
+    playing = r.running;
+    const pb = document.getElementById("play");
+    if (pb) pb.textContent = r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
+    setConn(true, r.testing ? "Wiring test running" : "Connected to lights");
+  };
+  const poll = () => api("/api/state").then(applyServerState).catch(() => { if (device) setConn(false, "Lost connection, retrying"); else setConn(false, "Not connected: tap Connect by Bluetooth"); });
+
+  let t = LEAD_IN, playing = false, last = null;
+
+  // ---------- time helpers ----------
+  const parseTime = (s) => {
+    s = String(s).trim();
+    if (!s) return NaN;
+    if (s.includes(":")) { const [m, sec] = s.split(":"); return (+m || 0) * 60 + parseFloat(sec); }
+    return parseFloat(s);
+  };
+  const fmt = (sec, tenths) => {
+    if (!isFinite(sec)) return "∞";
+    const neg = sec < 0; sec = Math.abs(sec);
+    sec = neg ? Math.ceil(sec) : (tenths ? Math.floor(sec * 10 + 1e-6) / 10 : Math.floor(sec + 1e-6));
+    const m = Math.floor(sec / 60); const s = sec - m * 60;
+    const ss = tenths ? s.toFixed(1).padStart(4, "0") : String(Math.floor(s)).padStart(2, "0");
+    return (neg ? "-" : "") + m + ":" + ss;
+  };
+  const fmtShort = (sec) => sec < 60 && sec % 1 === 0 ? sec + "s" : fmt(sec, sec % 1 !== 0);
+
+  // ---------- pace logic (this is what the firmware runs) ----------
+  const L = POOL.len;
+  function posFor(D) {
+    const seg = Math.floor(D / L + 1e-9);
+    const p = D - seg * L;
+    return { x: seg % 2 === 0 ? p : L - p, dir: seg % 2 === 0 ? 1 : -1 };
+  }
+  // One swimmer = the lane's set, their own hold time, and a start offset of k × spacing.
+  function swimmerState(l, k, time) {
+    const te = time - l.delay - k * l.spacing;
+    if (te < 0) return { phase: "ready", wait: -te, end: 0, rep: 0, hold: swimmerHold(l, k, 0) };
+    const r = Math.floor(te / l.interval);
+    if (r >= l.reps) return { phase: "done", end: posFor(l.reps * l.dist).x, rep: l.reps, hold: swimmerHold(l, k, r) };
+    const hold = swimmerHold(l, k, r);
+    const e = te - r * l.interval;
+    if (e < hold) {
+      if (uwOn(l)) {
+        // underwater: out from the wall this repeat leaves from, dark after the breakout
+        const w = posFor(r * l.dist), u = Math.min(l.uwYd, e * l.uwSpeed);
+        return { phase: "swim", rep: r, e, x: w.x + w.dir * u, dir: w.dir, hold, seg: -1, split: null, nSeg: 0, uw: u };
+      }
+      const sp = validSplits(l, k);
+      let D, j = -1;
+      if (sp) {
+        // race-pace mode: each 25 has its own split
+        let c = 0; j = 0;
+        while (j < sp.length - 1 && e >= c + sp[j]) { c += sp[j]; j++; }
+        D = r * l.dist + j * L + Math.min(1, (e - c) / sp[j]) * L;
+      } else D = r * l.dist + (e / hold) * l.dist;
+      const p = posFor(D);
+      return { phase: "swim", rep: r, e, x: p.x, dir: p.dir, hold, seg: j, split: sp ? sp[j] : null, nSeg: sp ? sp.length : 0 };
+    }
+    if (r + 1 >= l.reps) return { phase: "done", end: posFor(l.reps * l.dist).x, rep: l.reps, hold };
+    return { phase: "rest", rep: r, wait: (r + 1) * l.interval - te, end: posFor((r + 1) * l.dist).x, hold, next: swimmerHold(l, k, r + 1) };
+  }
+  const validSplits = (l, k) => {
+    if (laneMode(l) !== "race") return null;
+    const sp = l.splits && l.splits[k];
+    return sp && sp.length === l.dist / L && sp.every((v) => v > 0) ? sp : null;
+  };
+  // Which pacing the lane runs, picked on the lane card: "pace" (lane hold, or each
+  // swimmer's own hold), "repeat" (pace by repeat), "race" (race splits), "uw" (underwaters).
+  // Setups saved before the picker existed get it from what they had set.
+  const laneMode = (l) => l.mode || (l.uwYd > 0 ? "uw" : Array.isArray(l.repHolds) && l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace");
+  // Underwater kick mode: uwYd yards (0 = off) off the push-off wall at uwSpeed yd/s.
+  const uwOn = (l) => laneMode(l) === "uw" && l.uwYd > 0 && l.uwSpeed > 0;
+  // Hold for swimmer k on repeat r, by the lane's mode. A swimmer with no race splits, or a
+  // lane with no repeat times, falls back to the swimmer's own hold, then the lane hold.
+  const swimmerHold = (l, k, r) => {
+    if (uwOn(l)) return l.uwYd / l.uwSpeed;
+    const sp = validSplits(l, k);
+    if (sp) return sp.reduce((a, b) => a + b, 0);
+    const rh = l.repHolds;
+    if (laneMode(l) === "repeat" && rh && rh.length) return rh[Math.max(0, r || 0) % rh.length];
+    return l.overrides && l.overrides[k] > 0 ? l.overrides[k] : l.hold;
+  };
+  // Split plans: weights per 25, scaled so the splits add up to the goal time.
+  function makeSplits(goal, n, plan) {
+    const w = Array.from({ length: n }, () => 1);
+    if (plan !== "even") w[0] = 0.9;                       // dive start
+    if (plan === "typical") { const tail = [0.99, 0.98, 0.97, 0.95]; for (let q = 0; q < Math.min(4, n - 1); q++) w[n - 1 - q] = tail[3 - q] ?? 1; }
+    if (plan === "negative") for (let q = 1; q < n; q++) w[q] = q < n / 2 ? 1.02 : 0.98;
+    const sum = w.reduce((a, b) => a + b, 0);
+    // round to tenths without dumping the rounding error on one 25
+    const raw = w.map((x) => (goal * x / sum) * 10);
+    const fl = raw.map(Math.floor);
+    let left = Math.round(goal * 10) - fl.reduce((a, b) => a + b, 0);
+    raw.map((v, q) => [v - fl[q], q]).sort((a, b) => b[0] - a[0]).forEach(([, q]) => { if (left > 0) { fl[q]++; left--; } });
+    return fl.map((v) => v / 10);
+  }
+
+  // ---------- top controls ----------
+  const $ = (id) => document.getElementById(id);
+  const laneSel = $("laneCount"), playBtn = $("play");
+  for (let i = 1; i <= MAX_LANES; i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
+  const syncTop = () => {
+    laneSel.value = state.lanes.length; $("lightLen").value = state.lightLen; $("bright").value = state.brightness;
+    $("ledsPerLane").value = state.ledsPerLane; $("ledsPerM").value = state.ledsPerM || ""; $("ledsPerReel").value = state.ledsPerReel || ""; $("gapIn").value = state.gapIn || ""; $("anchor").value = state.anchor || "start"; $("colorOrder").value = state.colorOrder; renderRev();
+  };
+  function renderRev() {
+    $("revList").innerHTML = state.lanes.map((l, i) => `<label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> Lane ${i + 1}: strip cable at far wall</label>`).join("");
+    state.lanes.forEach((l, i) => $("rev" + i).addEventListener("change", (e) => { l.reverse = e.target.checked; save(); }));
+  }
+  $("bright").addEventListener("input", (e) => { state.brightness = +e.target.value; save(); });
+  $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1600) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); resize(); });
+  const numSet = (id, key, max) => $(id).addEventListener("change", (e) => { const v = parseFloat(e.target.value); state[key] = v > 0 && v <= max ? v : 0; e.target.value = state[key] || ""; save(); resize(); });
+  numSet("ledsPerM", "ledsPerM", 200); numSet("ledsPerReel", "ledsPerReel", 1600); numSet("gapIn", "gapIn", 240);
+  $("anchor").addEventListener("change", (e) => { state.anchor = e.target.value; save(); resize(); });
+  $("colorOrder").addEventListener("change", (e) => { state.colorOrder = e.target.value; save(); });
+  $("testBtn").addEventListener("click", () => { if (device) api("/api/test", "").then(applyServerState).catch(() => {}); });
+  syncTop();
+  laneSel.addEventListener("change", () => {
+    const n = +laneSel.value;
+    while (state.lanes.length < n) state.lanes.push(newLane(state.lanes.length));
+    state.lanes.length = n; save(); renderCards(); renderRev(); resize();
+  });
+  $("lightLen").addEventListener("change", (e) => { const v = parseFloat(e.target.value); if (v > 0 && v <= 10) state.lightLen = v; e.target.value = state.lightLen; save(); });
+  playBtn.addEventListener("click", () => {
+    if (device) { api(playing ? "/api/pause" : "/api/start", "").then(applyServerState).catch(() => setConn(false, "Lost connection, retrying")); return; }
+    playing = !playing; last = null; playBtn.textContent = playing ? "Pause" : (t > LEAD_IN ? "Resume" : "Start");
+  });
+  $("reset").addEventListener("click", () => {
+    if (device) { api("/api/reset", "").then(applyServerState).catch(() => {}); return; }
+    t = LEAD_IN; playing = false; playBtn.textContent = "Start";
+  });
+
+  // ---------- lane cards ----------
+  const lanesEl = $("lanes");
+  const repsText = (r) => (isFinite(r) ? String(r) : "∞");
+  const fmtHold = (v) => (v < 60 ? (v % 1 ? v.toFixed(1) : String(v)) : fmt(v, v % 1 !== 0));
+  const setText = (l) => uwOn(l) ? `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} uw ${l.uwYd} at ${l.uwSpeed}` : `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} hold ${laneMode(l) === "repeat" && l.repHolds && l.repHolds.length ? l.repHolds.map(fmtHold).join(",") : fmt(l.hold, l.hold % 1 !== 0)}`;
+
+  function renderCards() {
+    lanesEl.innerHTML = "";
+    state.lanes.forEach((l, i) => {
+      const c = document.createElement("div"); c.className = "card";
+      const m = laneMode(l), byRep = m === "repeat" && l.repHolds.length > 0;
+      const swRows = Array.from({ length: l.swimmers }, (_, k) => `
+        <label class="sw-row"><span class="dot" style="background:${COLORS[k]}"></span>
+          <input type="text" class="mono" id="l${i}-sw${k}" placeholder="${fmt(l.hold, l.hold % 1 !== 0)}" value="${l.overrides[k] ? fmt(l.overrides[k], l.overrides[k] % 1 !== 0) : ""}" aria-label="Swimmer ${k + 1} hold time"${validSplits(l, k) ? ` disabled title="Using race splits"` : ""}></label>`).join("");
+      const nSeg = l.dist / L;
+      const swOpts = Array.from({ length: l.swimmers }, (_, k) => `<option value="${k}">Swimmer ${k + 1}${l.splits[k] && l.splits[k].length ? " (splits set)" : ""}</option>`).join("");
+      c.innerHTML = `
+        <div class="card-head">
+          <span class="lane-no">L${i + 1}</span>
+          <input type="text" id="l${i}-name" value="${l.name.replace(/"/g, "&quot;")}" aria-label="Lane ${i + 1} group name">
+        </div>
+        <div class="field"><span class="lbl">Lights run</span>
+          <div class="seg modes" role="group" aria-label="Lane ${i + 1} light mode">${MODES.map(([v, t]) => `<button type="button" id="l${i}-mode-${v}" aria-pressed="${m === v}">${t}</button>`).join("")}</div>
+          <span class="meta">${MODE_HELP[m]}</span></div>
+        <div class="strip" aria-hidden="true">${Array.from({ length: l.swimmers }, (_, k) => `<i style="background:${COLORS[k]}"></i>`).join("")}</div>
+        <div class="readout" id="l${i}-readout"></div>
+        <div class="quick">
+          <input type="text" class="mono" id="l${i}-quick" value="${setText(l)}" aria-label="Lane ${i + 1} set">
+          <button class="btn small" id="l${i}-apply">Apply</button>
+        </div>
+        <div class="tiles">
+          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${uwOn(l) ? l.uwSpeed + " yd/s" : byRep ? "varies" : fmtShort(l.hold)}"${uwOn(l) || byRep ? " disabled" : ""}><small>${uwOn(l) ? "underwater, " + l.uwYd + " yd" : byRep ? "using pace by repeat" : "hold time per repeat"}</small></label>
+          <label class="tile"><span class="lbl">Interval</span><input type="text" id="l${i}-interval" value="${fmtShort(l.interval)}"><small>swim + rest</small></label>
+          <label class="tile"><span class="lbl">Distance</span><input type="text" id="l${i}-dist" inputmode="numeric" value="${l.dist}"><small>yards per repeat</small></label>
+          <label class="tile"><span class="lbl">Reps</span><input type="text" id="l${i}-reps" value="${repsText(l.reps)}"><small>rounds (∞ = keeps going)</small></label>
+          <label class="tile"><span class="lbl">Swimmers</span><input type="text" id="l${i}-swimmers" inputmode="numeric" value="${l.swimmers}"><small>in lane (1–${MAX_SWIMMERS})</small></label>
+          <label class="tile"><span class="lbl">Spacing</span><input type="text" id="l${i}-spacing" value="${fmtShort(l.spacing)}"><small>between starts</small></label>
+        </div>
+        <details class="swimmers"${m === "pace" && Object.keys(l.overrides).length ? " open" : ""}>
+          <summary>Swimmers: custom pace per swimmer</summary>
+          <div class="sw-list">${swRows}</div>
+        </details>
+        <details class="swimmers"${m === "uw" ? " open" : ""}>
+          <summary>Underwaters: light off the push-off wall</summary>
+          <div class="race">
+            <p class="meta">The light leaves the wall at the speed you set, runs the underwater distance and goes dark at the breakout. Swimmers finish the length on their own, and the next repeat leaves on the interval. Distance 25 alternates walls; Distance 50 pushes off the start wall every time. While this is on it replaces the swim pace for everyone in the lane.</p>
+            <div class="race-row">
+              <label class="field"><span class="lbl">Underwater (yd)</span>
+                <input type="text" class="mono" id="l${i}-uwyd" inputmode="decimal" value="${l.uwYd || 15}" placeholder="15" style="width:70px"></label>
+              <label class="field"><span class="lbl">Speed (yd/s)</span>
+                <input type="text" class="mono" id="l${i}-uwsp" inputmode="decimal" value="${l.uwSpeed}" placeholder="2.5" style="width:70px"></label>
+              <label class="field"><span class="lbl">Interval</span>
+                <input type="text" class="mono" id="l${i}-uwiv" value="${fmt(l.interval)}" placeholder="0:30" style="width:80px"></label>
+            </div>
+            <div class="race-row">
+              <button class="btn small primary" id="l${i}-uwsave">${uwOn(l) ? "Update underwaters" : "Use underwaters"}</button>
+              <button class="btn small" id="l${i}-uwoff"${m === "uw" ? "" : " disabled"}>Turn off</button>
+              <span class="meta" id="l${i}-uwsum"></span>
+            </div>
+          </div>
+        </details>
+        <details class="swimmers"${m === "repeat" ? " open" : ""}>
+          <summary>Pace by repeat: broken 200 IM, descend sets</summary>
+          <div class="race">
+            <p class="meta">A different hold for each repeat, all leaving on the interval. Broken 200 IM: hold <code>29, 31, 35, 30</code> (fly, back, breast, free) on <code>1:00</code>. If there are more reps than times, the list starts over. Everyone in the lane uses these times unless they have race splits.</p>
+            <div class="race-row">
+              <label class="field" style="flex:1 1 200px"><span class="lbl">Hold for each repeat</span>
+                <input type="text" class="mono" id="l${i}-rh" value="${l.repHolds.map(fmtHold).join(", ")}" placeholder="29, 31, 35, 30"></label>
+              <label class="field"><span class="lbl">Interval</span>
+                <input type="text" class="mono" id="l${i}-rhiv" value="${fmt(l.interval)}" placeholder="1:00" style="width:80px"></label>
+            </div>
+            <div class="race-row">
+              <button class="btn small primary" id="l${i}-rhsave">Use these times</button>
+              <button class="btn small" id="l${i}-im">Broken 200 IM (4x50)</button>
+              <button class="btn small" id="l${i}-rhclear">Turn off</button>
+              <span class="meta" id="l${i}-rhsum"></span>
+            </div>
+          </div>
+        </details>
+        <details class="swimmers"${m === "race" ? " open" : ""}>
+          <summary>Race pace: different split for every 25</summary>
+          <div class="race">
+            <p class="meta">Gives one swimmer a split for each 25 of the ${l.dist}-yard repeat (${Number.isInteger(nSeg) ? nSeg : "?"} splits). For a 500 race plan, set Distance to 500 and Reps to 1.</p>
+            <div class="race-row">
+              <label class="field"><span class="lbl">Swimmer</span><select id="l${i}-rsw">${swOpts}</select></label>
+              <label class="field"><span class="lbl">Goal time</span><input type="text" class="mono" id="l${i}-goal" placeholder="5:10.0" style="width:90px"></label>
+              <label class="field"><span class="lbl">Plan</span><select id="l${i}-plan">
+                <option value="typical">Race (fast start, build last 100)</option>
+                <option value="even">Even splits</option>
+                <option value="negative">Negative split</option>
+              </select></label>
+              <button class="btn small" id="l${i}-gen">Make splits</button>
+            </div>
+            <label class="field"><span class="lbl">Splits per 25 (seconds, comma separated)</span>
+              <textarea id="l${i}-splits" class="mono" rows="3"></textarea></label>
+            <div class="race-row">
+              <button class="btn small primary" id="l${i}-ssave">Use these splits</button>
+              <button class="btn small" id="l${i}-sclear">Clear splits</button>
+              <span class="meta" id="l${i}-ssum"></span>
+            </div>
+          </div>
+        </details>
+        <div class="warn" id="l${i}-warn" hidden></div>
+        <div class="status" id="l${i}-status"></div>`;
+      lanesEl.appendChild(c);
+
+      const upd = (rerender) => {
+        const hold = parseTime($(`l${i}-hold`).value.replace(/s$/i, ""));
+        const iv = parseTime($(`l${i}-interval`).value.replace(/s$/i, ""));
+        const dist = parseInt($(`l${i}-dist`).value);
+        const rv = $(`l${i}-reps`).value.trim();
+        const reps = rv === "∞" || rv === "" || /inf/i.test(rv) ? Infinity : parseInt(rv);
+        const sw = parseInt($(`l${i}-swimmers`).value);
+        const sp = parseTime($(`l${i}-spacing`).value.replace(/s$/i, ""));
+        if (hold > 0) l.hold = hold;
+        if (iv > 0) l.interval = iv;
+        if (dist > 0) l.dist = dist;
+        if (reps > 0) l.reps = reps;
+        if (sw >= 1) l.swimmers = Math.min(MAX_SWIMMERS, sw);
+        if (sp >= 0) l.spacing = sp;
+        for (let k = 0; k < l.swimmers; k++) {
+          const el = $(`l${i}-sw${k}`); if (!el) continue;
+          const v = parseTime(el.value);
+          if (v > 0) l.overrides[k] = v; else delete l.overrides[k];
+        }
+        Object.keys(l.overrides).forEach((k) => { if (+k >= l.swimmers) delete l.overrides[k]; });
+        Object.keys(l.splits).forEach((k) => { if (+k >= l.swimmers) delete l.splits[k]; });
+        save();
+        if (rerender) renderCards(); else { $(`l${i}-quick`).value = setText(l); updateMeta(i); }
+      };
+      ["hold", "interval", "dist", "reps", "spacing"].forEach((k) => $(`l${i}-${k}`).addEventListener("change", () => upd(true)));
+      $(`l${i}-swimmers`).addEventListener("change", () => upd(true));
+      for (let k = 0; k < l.swimmers; k++) $(`l${i}-sw${k}`).addEventListener("change", () => upd(false));
+      MODES.forEach(([v]) => $(`l${i}-mode-${v}`).addEventListener("click", () => {
+        l.mode = v;
+        if (v === "uw" && !(l.uwYd > 0)) l.uwYd = 15;
+        save(); renderCards();
+      }));
+      $(`l${i}-name`).addEventListener("input", (e) => { l.name = e.target.value; save(); });
+      const rsw = $(`l${i}-rsw`), ta = $(`l${i}-splits`), ssum = $(`l${i}-ssum`);
+      const parseSplits = () => ta.value.split(/[\s,]+/).filter(Boolean).map((v) => parseTime(v));
+      const showSum = () => {
+        const sp = parseSplits();
+        if (!sp.length) { ssum.textContent = ""; return; }
+        const tot = sp.reduce((a, b) => a + (b || 0), 0);
+        const hundreds = [];
+        for (let q = 0; q + 4 <= sp.length; q += 4) hundreds.push(fmt(sp.slice(q, q + 4).reduce((a, b) => a + b, 0), true));
+        ssum.textContent = `${sp.length} of ${nSeg} splits · total ${fmt(tot, true)}${hundreds.length ? " · by 100: " + hundreds.join(", ") : ""}`;
+      };
+      const loadSw = () => { const sp = l.splits[rsw.value]; ta.value = sp ? sp.map((v) => v.toFixed(1)).join(", ") : ""; showSum(); };
+      rsw.addEventListener("change", loadSw);
+      ta.addEventListener("input", showSum);
+      $(`l${i}-gen`).addEventListener("click", () => {
+        const goal = parseTime($(`l${i}-goal`).value);
+        if (!(goal > 0) || !Number.isInteger(nSeg)) { ssum.textContent = "Enter a goal time like 5:10.0 first."; return; }
+        ta.value = makeSplits(goal, nSeg, $(`l${i}-plan`).value).map((v) => v.toFixed(1)).join(", "); showSum();
+      });
+      $(`l${i}-ssave`).addEventListener("click", () => {
+        const sp = parseSplits();
+        if (sp.length !== nSeg || !sp.every((v) => v > 0)) { ssum.textContent = `Need exactly ${nSeg} splits for a ${l.dist}; you have ${sp.length}.`; return; }
+        const k = rsw.value; l.splits[k] = sp; l.mode = "race"; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change"));
+      });
+      $(`l${i}-sclear`).addEventListener("click", () => { const k = rsw.value; delete l.splits[k]; if (!Object.keys(l.splits).length && l.mode === "race") l.mode = "pace"; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change")); });
+      loadSw();
+      const rhIn = $(`l${i}-rh`), rhSum = $(`l${i}-rhsum`);
+      const parseList = (txt) => txt.split(/[\s,]+/).filter(Boolean).map((v) => parseTime(v));
+      const showRh = () => {
+        const v = parseList(rhIn.value);
+        if (!v.length || !v.every((x) => x > 0)) { rhSum.textContent = v.length ? "Use numbers like 29 or 1:05.5" : ""; return; }
+        rhSum.textContent = `${v.length} times · total ${fmt(v.reduce((a, b) => a + b, 0), true)}`;
+      };
+      rhIn.addEventListener("input", showRh); showRh();
+      const useRh = () => {
+        const v = parseList(rhIn.value);
+        if (!v.length || !v.every((x) => x > 0)) { rhSum.textContent = "Enter times like 29, 31, 35, 30 first."; return false; }
+        if (v.length > 20) { rhSum.textContent = "20 times at most."; return false; }
+        const iv = parseTime($(`l${i}-rhiv`).value.replace(/s$/i, ""));
+        if (!(iv > 0)) { rhSum.textContent = "Enter an interval like 1:00."; return false; }
+        const slow = v.find((x) => x >= iv);
+        if (slow) { rhSum.textContent = `${fmtHold(slow)} is as long as the ${fmt(iv)} interval, so there's no rest.`; return false; }
+        l.repHolds = v; l.interval = iv; l.mode = "repeat"; return true;
+      };
+      $(`l${i}-rhsave`).addEventListener("click", () => { if (useRh()) { save(); renderCards(); } });
+      $(`l${i}-im`).addEventListener("click", () => {
+        if (!rhIn.value.trim()) rhIn.value = "29, 31, 35, 30";
+        if (!$(`l${i}-rhiv`).value.trim()) $(`l${i}-rhiv`).value = "1:00";
+        if (!useRh()) return;
+        l.reps = 4; l.dist = 50; save(); renderCards();
+      });
+      $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; if (l.mode === "repeat") l.mode = "pace"; save(); renderCards(); });
+      const uwY = $(`l${i}-uwyd`), uwS = $(`l${i}-uwsp`), uwSum = $(`l${i}-uwsum`);
+      const showUw = () => {
+        const y = parseFloat(uwY.value), v = parseFloat(uwS.value);
+        if (!(y > 0 && y <= 15)) { uwSum.textContent = "Underwater distance is 1 to 15 yards."; return; }
+        if (!(v >= 0.5 && v <= 6)) { uwSum.textContent = "Speed is 0.5 to 6 yd/s (2.0 to 4.0 is typical)."; return; }
+        uwSum.textContent = `${y} yd in ${(y / v).toFixed(2)} s · same speed as a ${(50 / v).toFixed(2)} 50 free`;
+      };
+      uwY.addEventListener("input", showUw); uwS.addEventListener("input", showUw); showUw();
+      $(`l${i}-uwsave`).addEventListener("click", () => {
+        const y = parseFloat(uwY.value), v = parseFloat(uwS.value);
+        const iv = parseTime($(`l${i}-uwiv`).value.replace(/s$/i, ""));
+        if (!(y > 0 && y <= 15) || !(v >= 0.5 && v <= 6)) { showUw(); return; }
+        if (!(iv > 0)) { uwSum.textContent = "Enter an interval like 0:30."; return; }
+        if (y / v >= iv) { uwSum.textContent = `${(y / v).toFixed(2)} s underwater is as long as the ${fmt(iv)} interval.`; return; }
+        l.uwYd = y; l.uwSpeed = v; l.interval = iv; l.mode = "uw"; save(); renderCards();
+      });
+      $(`l${i}-uwoff`).addEventListener("click", () => { l.mode = "pace"; save(); renderCards(); });
+      const apply = () => {
+        const s = $(`l${i}-quick`).value;
+        const rx = s.match(/(\d*)\s*[x×]\s*(\d+)/i);
+        const iv = s.match(/(?:@|\bon)\s*(\d*:\d{1,2}(?:\.\d)?|\d+)/i);
+        const hd = s.match(/(?:hold|pace)\s*(\d*:\d{1,2}(?:\.\d)?|\d+(?:\.\d)?)/i);
+        const hl = s.match(/(?:hold|pace)\s*((?:\d*:?\d+(?:\.\d)?\s*,\s*)+\d*:?\d+(?:\.\d)?)/i);
+        if (rx) { l.reps = rx[1] ? parseInt(rx[1]) : Infinity; l.dist = parseInt(rx[2]); }
+        if (iv) l.interval = parseTime(iv[1]);
+        const uw = s.match(/\b(?:uw|underwaters?)\s*(\d+(?:\.\d+)?)\s*(?:yd|y|yards)?\s*(?:at|@)\s*(\d+(?:\.\d+)?)/i);
+        if (uw && +uw[1] > 0 && +uw[2] >= 0.5) { l.uwYd = Math.min(15, +uw[1]); l.uwSpeed = Math.min(6, +uw[2]); l.mode = "uw"; }
+        else if (hl) { l.repHolds = hl[1].split(",").map((v) => parseTime(v)).filter((v) => v > 0).slice(0, 20); l.mode = "repeat"; }
+        else if (hd) { l.hold = parseTime(hd[1]); l.mode = "pace"; }
+        save(); renderCards();
+      };
+      $(`l${i}-apply`).addEventListener("click", apply);
+      $(`l${i}-quick`).addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
+      updateMeta(i);
+    });
+  }
+  function updateMeta(i) {
+    const l = state.lanes[i];
+    if (uwOn(l)) {
+      const uwT = l.uwYd / l.uwSpeed;
+      $(`l${i}-readout`).innerHTML = `
+      <div><span class="lbl">Speed</span><b>${l.uwSpeed.toFixed(2)} yd/s</b></div>
+      <div><span class="lbl">${l.uwYd} yd UW</span><b>${uwT.toFixed(2)} s</b></div>
+      <div><span class="lbl">Interval</span><b>${fmtShort(l.interval)}</b></div>
+      <div><span class="lbl">Total</span><b>${isFinite(l.reps) ? l.reps * l.dist + " yd" : "∞"}</b></div>`;
+      const problems = [];
+      if (uwT >= l.interval) problems.push(`${uwT.toFixed(2)} s underwater is as long as the ${fmt(l.interval)} interval.`);
+      if (l.uwYd > l.dist) problems.push(`The underwater (${l.uwYd} yd) is longer than the ${l.dist}-yard repeat.`);
+      if (l.dist % L !== 0) problems.push(`${l.dist} isn't a multiple of 25, so repeats end mid-pool.`);
+      if (l.swimmers > 1 && l.spacing * (l.swimmers - 1) >= l.interval) problems.push(`The last swimmer leaves ${fmt(l.spacing * (l.swimmers - 1))} after the first, which is at or past the ${fmt(l.interval)} interval.`);
+      const w = $(`l${i}-warn`); w.hidden = !problems.length; w.textContent = problems.join(" ");
+      return;
+    }
+    const m = laneMode(l);
+    const rh = m === "repeat" ? l.repHolds || [] : [];
+    const avgHold = rh.length ? rh.reduce((a, b) => a + b, 0) / rh.length : l.hold;
+    const yps = l.dist / avgHold;
+    const per100 = (avgHold / l.dist) * 100;
+    $(`l${i}-readout`).innerHTML = `
+      <div><span class="lbl">Speed</span><b>${yps.toFixed(2)} yd/s</b></div>
+      <div><span class="lbl">Pace /100yd</span><b>${fmt(per100, per100 % 1 > 0.05)}</b></div>
+      <div><span class="lbl">${rh.length ? "Rest (avg)" : "Rest"}</span><b>${fmtShort(Math.max(0, Math.round((l.interval - avgHold) * 10) / 10))}</b></div>
+      <div><span class="lbl">Total</span><b>${isFinite(l.reps) ? l.reps * l.dist + " yd" : "∞"}</b></div>`;
+    const problems = [];
+    if (m === "repeat" && !rh.length) problems.push("By repeat is picked but there are no repeat times yet: add them under Pace by repeat. Until then everyone uses Pace.");
+    if (m === "race" && !Array.from({ length: l.swimmers }, (_, k) => validSplits(l, k)).some(Boolean)) problems.push(`Race splits is picked but no swimmer has ${l.dist / L} splits for this ${l.dist} yet: add them under Race pace. Until then everyone uses Pace.`);
+    if (m === "uw" && !uwOn(l)) problems.push("Underwater is picked but the distance or speed isn't set: open Underwaters.");
+    const nCheck = Math.max(1, rh.length);
+    if (rh.length && Object.keys(l.overrides).length) problems.push("Pace by repeat is on, so the custom swimmer holds are not used.");
+    for (let k = 0; k < l.swimmers; k++) for (let r = 0; r < nCheck; r++) if (swimmerHold(l, k, r) >= l.interval) { problems.push(`Swimmer ${k + 1}'s hold${rh.length ? " on repeat " + (r + 1) : ""} (${fmt(swimmerHold(l, k, r), true)}) is as long as the ${fmt(l.interval)} interval, so they get no rest.`); break; }
+    if (l.dist % L !== 0) problems.push(`${l.dist} isn't a multiple of 25, so repeats end mid-pool.`);
+    if (l.swimmers > 1 && l.spacing * (l.swimmers - 1) >= l.interval) problems.push(`The last swimmer leaves ${fmt(l.spacing * (l.swimmers - 1))} after the first, which is at or past the ${fmt(l.interval)} interval.`);
+    const w = $(`l${i}-warn`); w.hidden = !problems.length; w.textContent = problems.join(" ");
+  }
+
+  // ---------- canvas ----------
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  let W = 0, H = 0, dpr = 1;
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const laneH = () => (W < 500 ? 42 : 56);
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = cv.parentElement.clientWidth;
+    H = state.lanes.length * laneH() + 12;
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const g = geo(), inPool = ledsInPool(g, false);
+    $("ledInfo").textContent = inPool < state.ledsPerLane ? `${inPool} of ${state.ledsPerLane} LEDs in the pool` : `${state.ledsPerLane} LEDs per lane`;
+  }
+  new ResizeObserver(resize).observe(cv.parentElement);
+
+  function draw() {
+    const lh = laneH();
+    const wallW = 12, x0 = wallW + 8, x1 = W - wallW - 8, span = x1 - x0;
+    const g = geo();
+    const unitPx = span / L, step = unitPx * g.pitch;
+    const col = { water: css("--water"), water2: css("--water-2"), tile: css("--tile-line"), wall: css("--wall"), ra: css("--rope-a"), rb: css("--rope-b") };
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = col.water; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = col.wall; ctx.fillRect(0, 0, wallW, H); ctx.fillRect(W - wallW, 0, wallW, H);
+
+    state.lanes.forEach((l, i) => {
+      const top = 6 + i * lh, cy = top + lh / 2;
+      if (i % 2) { ctx.fillStyle = col.water2; ctx.fillRect(wallW, top, W - wallW * 2, lh); }
+      const tOff = 2 * unitPx;
+      ctx.fillStyle = col.tile;
+      ctx.fillRect(x0 + tOff, cy - 3, span - tOff * 2, 6);
+      ctx.fillRect(x0 + tOff - 2, cy - lh * 0.28, 4, lh * 0.56);
+      ctx.fillRect(x1 - tOff - 2, cy - lh * 0.28, 4, lh * 0.56);
+      if (i < state.lanes.length - 1) {
+        const ry = top + lh;
+        for (let x = wallW; x < W - wallW; x += 8) {
+          ctx.fillStyle = (x < wallW + 5 * unitPx || x > W - wallW - 5 * unitPx) ? col.rb : col.ra;
+          ctx.globalAlpha = 0.75; ctx.fillRect(x, ry - 1.5, 6, 3); ctx.globalAlpha = 1;
+        }
+      }
+      // yard positions of this lane's LEDs that are in the pool (gaps at reel joins show as breaks)
+      const ys = []; for (let q = 0; q < g.n; q++) { const y = ledYd(g, !!l.reverse, q); if (y >= -1e-6 && y <= L + 1e-6) ys.push(y); }
+      ys.sort((p, q) => p - q);
+      if (step >= 3) { ctx.fillStyle = "rgba(255,255,255,0.10)"; ys.forEach((y) => ctx.fillRect(x0 + y * unitPx - 0.75, cy - 0.75, 1.5, 1.5)); }
+      else { ctx.fillStyle = "rgba(255,255,255,0.07)"; ctx.fillRect(x0, cy - 1, span, 2); }
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.font = `700 ${Math.round(lh * 0.36)}px "Barlow Condensed", sans-serif`;
+      ctx.textBaseline = "middle"; ctx.fillText(String(i + 1), x0 + 2, top + lh * 0.24);
+
+      const lightU = state.lightLen;
+      const lit = (a, b, color, alphaFn) => {
+        a = Math.max(0, Math.min(L, a)); b = Math.max(0, Math.min(L, b));
+        if (b < a) [a, b] = [b, a];
+        ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = color;
+        ctx.globalAlpha = 0.16; ctx.fillRect(x0 + a * unitPx - 3, cy - 8, (b - a) * unitPx + 6, 16);
+        ctx.globalAlpha = 0.26; ctx.fillRect(x0 + a * unitPx - 1, cy - 4, (b - a) * unitPx + 2, 8);
+        ctx.restore();
+        const sz = step >= 3 ? 3 : Math.max(1.5, step + 0.5);
+        for (const u of ys) {
+          if (u < a - 1e-6 || u > b + 1e-6) continue;
+          ctx.globalAlpha = alphaFn(u); ctx.fillStyle = color;
+          ctx.fillRect(x0 + u * unitPx - sz / 2, cy - 1.5, sz, 3);
+        }
+        ctx.globalAlpha = 1;
+      };
+      // draw back-to-front so swimmer 1 sits on top
+      for (let k = l.swimmers - 1; k >= 0; k--) {
+        const s = swimmerState(l, k, t), color = COLORS[k];
+        if (s.phase === "swim") {
+          lit(s.x - s.dir * lightU, s.x, color, (u) => 0.35 + 0.65 * (1 - Math.abs(s.x - u) / lightU));
+        } else if ((s.phase === "ready" || s.phase === "rest") && s.wait <= 5 && (s.wait % 1) > 0.5) {
+          const blockU = 1;
+          lit(s.end === 0 ? 0 : L - blockU, s.end === 0 ? blockU : L, color, () => 1);
+        }
+      }
+    });
+  }
+
+  // ---------- status ----------
+  function status() {
+    state.lanes.forEach((l, i) => {
+      const el = $(`l${i}-status`); if (!el) return;
+      let html = "";
+      for (let k = 0; k < l.swimmers; k++) {
+        const s = swimmerState(l, k, t);
+        let txt;
+        if (s.phase === "ready") txt = `goes in ${fmt(s.wait, true)}`;
+        else if (s.phase === "swim" && s.uw !== undefined) txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · underwater ${s.uw.toFixed(1)} of ${l.uwYd} yd`;
+        else if (s.phase === "swim") txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · ${fmt(s.e, true)} of ${fmt(s.hold, true)}` + (s.split ? ` · 25 #${s.seg + 1}/${s.nSeg} @ ${s.split.toFixed(1)}` : ` · ${Math.floor((s.e / s.hold) * l.dist)} yd`);
+        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}` + (laneMode(l) === "repeat" && l.repHolds && l.repHolds.length ? ` · hold ${fmt(s.next, true)}` : "");
+        else txt = `done · ${l.reps * l.dist} yd`;
+        html += `<div><span class="dot" style="background:${COLORS[k]}"></span><span>S${k + 1}</span><span>${txt}</span></div>`;
+      }
+      el.innerHTML = html;
+    });
+    $("clock").textContent = fmt(t);
+  }
+
+  function frame(now) {
+    if (device) t = serverRunning ? serverT + (now - serverAt) / 1000 : serverT;
+    else if (playing) { if (last != null) t += (now - last) / 1000; last = now; }
+    draw(); status();
+    requestAnimationFrame(frame);
+  }
+
+  renderCards(); resize();
+  requestAnimationFrame(frame);
+  // The controller's saved setup wins over this phone's copy.
+  async function loadFromDevice() {
+    const cfg = await api("/api/config");
+    if (cfg && Array.isArray(cfg.lanes) && cfg.lanes.length) {
+      cfg.lanes.forEach(fixLane);
+      state = { ...state, ...cfg }; state.lanes = state.lanes.slice(0, MAX_LANES);
+      syncTop(); renderCards(); resize();
+    }
+    return poll();
+  }
+  loadFromDevice().catch(() => setConn(false, "Not connected: tap Connect by Bluetooth"));
+  setInterval(poll, 1000);
+  // Bluetooth works where the page is https (the installed app), in Chrome on Android, Windows, Mac and Chromebook.
+  if (navigator.bluetooth && location.protocol === "https:") {
+    const bb = document.getElementById("bleBtn");
+    bb.hidden = false;
+    bb.addEventListener("click", () => { if (!ble) bleConnect(); });
+  }
+})();
+</script>
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
+</body>
+</html>
