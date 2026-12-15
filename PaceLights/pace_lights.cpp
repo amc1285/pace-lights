@@ -15,8 +15,7 @@
 #include <ArduinoJson.h>
 #include <FastLED.h>
 #ifndef WOKWI_DEMO
-#include <BLEDevice.h>
-#include <BLEServer.h>
+#include <BLE.h>   // ESP32 core 4.x Bluetooth API
 #define USE_BLE 1
 #endif
 #include "web_page.h"
@@ -326,69 +325,68 @@ void doCommand(const String &c) {
 #define BLE_OUT   "6e5a0005-7f3a-4c1e-9b0a-5ad1e7c0ffee"
 const int BLE_CHUNK = 400;
 
-BLECharacteristic *bleState = nullptr, *bleOut = nullptr;
+static const BLEUUID UUID_SVC(BLE_SVC), UUID_CMD(BLE_CMD), UUID_CFG(BLE_CFG), UUID_STATE(BLE_STATE), UUID_OUT(BLE_OUT);
+BLEServer bleSrv;
+BLECharacteristic bleCmdChr, bleCfgChr, bleState, bleOut;
 String bleCfgBuf;
 String blePendingCmd, blePendingCfg;
 volatile bool bleCmdReady = false, bleCfgReady = false;
 uint32_t cfgSeq = 0;
 String cfgResult = "none";
 
-class CmdCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *c) {
-    auto v = c->getValue();
-    String cmd;
-    for (size_t i = 0; i < (size_t)v.length(); i++) cmd += (char)v[i];
-    cmd.trim();
-    if (cmd.startsWith("cfg?")) {
-      // Cheap, so answer right here: put chunk N of the saved config into OUT.
-      int k = cmd.substring(4).toInt();
-      const String &src = configJson.length() ? configJson : String("{}");
-      int from = k * BLE_CHUNK;
-      int to = min((int)src.length(), from + BLE_CHUNK);
-      String part = from < (int)src.length() ? src.substring(from, to) : String("");
-      uint8_t buf[BLE_CHUNK + 1];
-      buf[0] = to >= (int)src.length() ? 2 : 0;
-      memcpy(buf + 1, part.c_str(), part.length());
-      bleOut->setValue(buf, part.length() + 1);
-      return;
-    }
-    blePendingCmd = cmd;
-    bleCmdReady = true;
+// Phone wrote a command. "cfg?N" is answered right here (cheap); the rest run in loop().
+void onBleCmd(BLECharacteristic &c, const BLEConnInfo &) {
+  size_t n = 0;
+  const uint8_t *d = c.getValue(&n);
+  String cmd;
+  for (size_t i = 0; i < n; i++) cmd += (char)d[i];
+  cmd.trim();
+  if (cmd.startsWith("cfg?")) {
+    int k = cmd.substring(4).toInt();
+    const String src = configJson.length() ? configJson : String("{}");
+    int from = k * BLE_CHUNK;
+    int to = min((int)src.length(), from + BLE_CHUNK);
+    String part = from < (int)src.length() ? src.substring(from, to) : String("");
+    uint8_t buf[BLE_CHUNK + 1];
+    buf[0] = to >= (int)src.length() ? 2 : 0;
+    memcpy(buf + 1, part.c_str(), part.length());
+    bleOut.setValue(buf, part.length() + 1);
+    return;
   }
-};
+  blePendingCmd = cmd;
+  bleCmdReady = true;
+}
 
-class CfgCallbacks : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *c) {
-    auto v = c->getValue();
-    if (v.length() < 1) return;
-    uint8_t flags = (uint8_t)v[0];
-    if (flags & 1) bleCfgBuf = "";
-    for (size_t i = 1; i < (size_t)v.length(); i++) bleCfgBuf += (char)v[i];
-    if (flags & 2) { blePendingCfg = bleCfgBuf; bleCfgBuf = ""; bleCfgReady = true; }
-  }
-};
-
-class SrvCallbacks : public BLEServerCallbacks {
-  void onDisconnect(BLEServer *s) { BLEDevice::startAdvertising(); }  // let the phone reconnect
-};
+// Phone wrote one chunk of a new config: byte 0 = flags (1 first, 2 last), then text.
+void onBleCfg(BLECharacteristic &c, const BLEConnInfo &) {
+  size_t n = 0;
+  const uint8_t *d = c.getValue(&n);
+  if (n < 1) return;
+  uint8_t flags = d[0];
+  if (flags & 1) bleCfgBuf = "";
+  for (size_t i = 1; i < n; i++) bleCfgBuf += (char)d[i];
+  if (flags & 2) { blePendingCfg = bleCfgBuf; bleCfgBuf = ""; bleCfgReady = true; }
+}
 
 void setupBle() {
-  BLEDevice::init(BLE_NAME);
-  BLEDevice::setMTU(517);
-  BLEServer *srv = BLEDevice::createServer();
-  srv->setCallbacks(new SrvCallbacks());
-  BLEService *svc = srv->createService(BLE_SVC);
-  BLECharacteristic *cmd = svc->createCharacteristic(BLE_CMD, BLECharacteristic::PROPERTY_WRITE);
-  cmd->setCallbacks(new CmdCallbacks());
-  BLECharacteristic *cfg = svc->createCharacteristic(BLE_CFG, BLECharacteristic::PROPERTY_WRITE);
-  cfg->setCallbacks(new CfgCallbacks());
-  bleState = svc->createCharacteristic(BLE_STATE, BLECharacteristic::PROPERTY_READ);
-  bleOut = svc->createCharacteristic(BLE_OUT, BLECharacteristic::PROPERTY_READ);
-  svc->start();
-  BLEAdvertising *adv = BLEDevice::getAdvertising();
-  adv->addServiceUUID(BLE_SVC);
-  adv->setScanResponse(true);
-  BLEDevice::startAdvertising();
+  BLE.setMTU(517);                    // must come before begin()
+  BLE.begin(BLE_NAME);
+  if (!BLE.isInitialized()) { Serial.println("Bluetooth did not start"); return; }
+  bleSrv = BLE.createServer();
+  BLEService svc = bleSrv.createService(UUID_SVC);
+  bleCmdChr = svc.createCharacteristic(UUID_CMD, BLEProperty::Write, BLEPermission::WriteOpen);
+  bleCmdChr.onWrite(onBleCmd);
+  bleCfgChr = svc.createCharacteristic(UUID_CFG, BLEProperty::Write, BLEPermission::WriteOpen);
+  bleCfgChr.onWrite(onBleCfg);
+  bleState = svc.createCharacteristic(UUID_STATE, BLEProperty::Read, BLEPermission::ReadOpen);
+  bleOut = svc.createCharacteristic(UUID_OUT, BLEProperty::Read, BLEPermission::ReadOpen);
+  bleSrv.advertiseOnDisconnect(true);  // let the phone reconnect
+  bleSrv.start();
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.addServiceUUID(UUID_SVC);
+  adv.setName(BLE_NAME);
+  adv.setScanResponse(true);
+  BLE.startAdvertising();
 }
 
 String bleStateJson() {
@@ -400,6 +398,7 @@ String bleStateJson() {
 }
 
 void bleLoop() {
+  if (!bleState) return;   // Bluetooth didn't start
   if (bleCmdReady) { bleCmdReady = false; doCommand(blePendingCmd); }
   if (bleCfgReady) {
     bleCfgReady = false;
@@ -408,11 +407,11 @@ void bleLoop() {
     cfgSeq++;
     if (err.length()) cfgResult = "error: " + err;
     else { saveConfig(blePendingCfg); cfgResult = restart ? "restart" : "ok"; }
-    bleState->setValue(bleStateJson().c_str());
+    bleState.setValue(bleStateJson());
     if (restart && !err.length()) { delay(800); ESP.restart(); }
   }
   static uint32_t lastState = 0;
-  if (millis() - lastState > 200) { lastState = millis(); bleState->setValue(bleStateJson().c_str()); }
+  if (millis() - lastState > 200) { lastState = millis(); bleState.setValue(bleStateJson()); }
 }
 #endif
 
