@@ -41,6 +41,15 @@ GitHub builds the code automatically every time a file here changes (see the **A
 3. First time: open **Light settings and wiring test**, set **LEDs per lane** (686 for 30 LEDs/m strip, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels) and tap **Run wiring test**.
 4. Strip layout (five 5 m reels joined end to end): **LEDs per meter** 60, **LEDs per reel** 300, **Gap at joins** 14 (inches of dark connector between reels), **Lights line up at** Far wall. The last LED sits against the far wall and the lights count back from there; LEDs that land on the start wall or deck stay dark. The wiring test lights the whole strand, a different color each yard (red, orange, yellow, green, blue, repeating), so a red yard starts at 0, 5, 10, 15 and 20 yards: check those against the pool markings.
 
+### Adding lanes
+
+1. Wire the new lane (see **Wiring** below) and set **Lanes** at the top of the page.
+2. Under **Light settings and wiring test**, each lane has its own row: **LEDs** (leave blank to use LEDs per lane, or type a count if that lane has fewer reels for now) and **strip cable at far wall**.
+3. Changing the number of lanes or a lane's LEDs restarts the controller (about 5 seconds). The app reconnects by itself.
+4. Run the wiring test: every lane in use lights the yard colors.
+
+Only lanes in use get LED data, so 1 or 2 lanes update faster than 6.
+
 ### Pick what the lights run
 
 Each lane card has a **Lights run** picker: **Pace**, **By repeat**, **Race splits** or **Underwater**. The lights run only the mode you pick; the settings for the others stay saved for when you switch back.
@@ -66,9 +75,9 @@ On a lane card, open **Underwaters**, set the distance (up to 15 yd), the speed 
 - **Simulator for coaches (no lights needed):** https://amc1285.github.io/pace-lights/simulator.html
 - After changing `web/control.html`, run `python3 tools/embed_page.py` and `python3 tools/make_site.py`.
 
-## Wiring (1 lane)
+## Wiring
 
-Power path: Craftsman battery adapter → watt meter → DROK converter (in) → DROK 12V out → 7.5A fuse → lane strip +12V and GND. Run the 18AWG cable along the deck to the far wall and connect it to the far end of the strip too (+12V and GND).
+Power path: Craftsman battery adapter → watt meter → DROK converter (in) → DROK 12V out → one 7.5A fuse per lane → that lane's strip +12V and GND. Run the 18AWG cable along the deck to the far wall and connect it to the far end of the strip too (+12V and GND).
 
 ESP32 power: DROK 12V out → 12V-to-5V USB converter → USB cable → ESP32.
 
@@ -81,7 +90,16 @@ Data (74AHCT125 level shifter):
 | 1 (1OE) | Ground |
 | 2 (1A) | ESP32 **GPIO18** (lane 1) |
 | 3 (1Y) | 330 Ω resistor → strip **DI** (data in) |
-| 4, 10, 13 (other OE) and 5, 9, 12 (other inputs) | Ground until you add lanes 2-4 (GPIO17, 16, 19). Lanes 5-6 use a second chip on GPIO21, 22. |
+| 4, 10, 13 (other OE) | Ground |
+| 5 (2A) / 6 (2Y) | Lane 2: GPIO17 in / 330 Ω → lane 2 DI out |
+| 9 (3A) / 8 (3Y) | Lane 3: GPIO16 in / 330 Ω → lane 3 DI out |
+| 12 (4A) / 11 (4Y) | Lane 4: GPIO19 in / 330 Ω → lane 4 DI out |
+
+Lanes 5-6 use a second chip wired the same way, on GPIO21 and GPIO22. Inputs for lanes you haven't built yet can stay wired to the ESP32: the firmware holds unused lane pins low.
+
+| Lane | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| ESP32 pin | 18 | 17 | 16 | 19 | 21 | 22 |
 
 Strip: WS2815 has four wires: +12V, GND, DI (data) and BI (backup data). At the start of the strip connect **BI to GND**. Put a 1000 µF capacitor across +12V and GND at the strip input (stripe side to GND).
 
