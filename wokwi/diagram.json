@@ -10,7 +10,7 @@
   "connections": [
     [ "esp:TX", "$serialMonitor:RX", "", [] ],
     [ "esp:RX", "$serialMonitor:TX", "", [] ],
-    [ "lane1:DIN", "esp:16", "green", [] ],
+    [ "lane1:DIN", "esp:18", "green", [] ],
     [ "lane1:VDD", "esp:5V", "red", [] ],
     [ "lane1:VSS", "esp:GND.1", "black", [] ],
     [ "lane2:DIN", "esp:17", "blue", [] ],
