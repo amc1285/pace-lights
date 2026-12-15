@@ -59,6 +59,13 @@ On a lane card, open **Pace by repeat** and tap **Broken 200 IM (4x50 on 1:00)**
 
 On a lane card, open **Underwaters**, set the distance (up to 15 yd), the speed in yards per second and the interval, and tap **Use underwaters**. Or type `10x25 @:30 uw 15 at 2.5` in the quick-set box. Each repeat, the light leaves the push-off wall at that speed, runs the underwater distance and goes dark at the breakout; the next swimmer goes on the spacing, and the next repeat leaves on the interval. Distance 25 alternates walls; Distance 50 pushes off the start wall every time. 15 yd at 2.5 yd/s = 6.00 s (same speed as a 20.00 50 free). **Turn off** (or any quick set with `hold`) goes back to normal pace.
 
+## Phone app and Bluetooth
+
+- **Android (and Chrome on a computer):** open **https://amc1285.github.io/pace-lights/app.html** in Chrome, tap the menu (⋮) → **Install app**. Open the app, tap **Connect by Bluetooth** and pick **MN-PaceLights**. The phone stays on its normal Wi-Fi or cell data. Bluetooth reaches about 30–50 ft.
+- **iPhone:** iPhones can't use Bluetooth from a web app, so join the **MN-PaceLights** Wi-Fi as before. In Safari at 192.168.4.1, tap **Share → Add to Home Screen** for an app icon.
+- **Simulator for coaches (no lights needed):** https://amc1285.github.io/pace-lights/simulator.html
+- After changing `web/control.html`, run `python3 tools/embed_page.py` and `python3 tools/make_site.py`.
+
 ## Wiring (1 lane)
 
 Power path: Craftsman battery adapter → watt meter → DROK converter (in) → DROK 12V out → 7.5A fuse → lane strip +12V and GND. Run the 18AWG cable along the deck to the far wall and connect it to the far end of the strip too (+12V and GND).
