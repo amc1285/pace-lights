@@ -87,7 +87,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p public
-          cp site/index.html site/simulator.html public/
+          cp -r site/. public/
           cp out/PaceLights-full.bin public/
           SHORT=$(echo "${{ github.sha }}" | cut -c1-7)
           cat > public/manifest.json <<EOF
