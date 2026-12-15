@@ -14,6 +14,11 @@
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <FastLED.h>
+#ifndef WOKWI_DEMO
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#define USE_BLE 1
+#endif
 #include "web_page.h"
 #include "pace_logic.h"
 
@@ -297,6 +302,120 @@ String stateJson() {
   return s;
 }
 
+// Start / pause / reset / wiring test, from the web page or Bluetooth.
+void doCommand(const String &c) {
+  if (c == "start") { if (!running) { msBase = millis(); running = true; } }
+  else if (c == "pause") { if (running) { tBase = clockNow(); running = false; } }
+  else if (c == "reset") { running = false; tBase = LEAD_IN; }
+  else if (c == "test") { testUntil = millis() + 15000; }
+}
+
+// ---------------- Bluetooth ----------------
+// Lets the phone app control the lights over Bluetooth while the phone stays
+// on its normal Wi-Fi or cell data. Same actions as the web API:
+//   CMD   (write)  "start" | "pause" | "reset" | "test" | "cfg?N" (load config chunk N into OUT)
+//   CFG   (write)  config JSON in chunks: byte 0 flags (1 = first chunk, 2 = last), then text
+//   STATE (read)   the same JSON as /api/state, plus the result of the last config save
+//   OUT   (read)   a config chunk asked for with "cfg?N": byte 0 = 2 on the last chunk
+#ifdef USE_BLE
+#define BLE_NAME "MN-PaceLights"
+#define BLE_SVC   "6e5a0001-7f3a-4c1e-9b0a-5ad1e7c0ffee"
+#define BLE_CMD   "6e5a0002-7f3a-4c1e-9b0a-5ad1e7c0ffee"
+#define BLE_CFG   "6e5a0003-7f3a-4c1e-9b0a-5ad1e7c0ffee"
+#define BLE_STATE "6e5a0004-7f3a-4c1e-9b0a-5ad1e7c0ffee"
+#define BLE_OUT   "6e5a0005-7f3a-4c1e-9b0a-5ad1e7c0ffee"
+const int BLE_CHUNK = 400;
+
+BLECharacteristic *bleState = nullptr, *bleOut = nullptr;
+String bleCfgBuf;
+String blePendingCmd, blePendingCfg;
+volatile bool bleCmdReady = false, bleCfgReady = false;
+uint32_t cfgSeq = 0;
+String cfgResult = "none";
+
+class CmdCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    String cmd;
+    for (size_t i = 0; i < (size_t)v.length(); i++) cmd += (char)v[i];
+    cmd.trim();
+    if (cmd.startsWith("cfg?")) {
+      // Cheap, so answer right here: put chunk N of the saved config into OUT.
+      int k = cmd.substring(4).toInt();
+      const String &src = configJson.length() ? configJson : String("{}");
+      int from = k * BLE_CHUNK;
+      int to = min((int)src.length(), from + BLE_CHUNK);
+      String part = from < (int)src.length() ? src.substring(from, to) : String("");
+      uint8_t buf[BLE_CHUNK + 1];
+      buf[0] = to >= (int)src.length() ? 2 : 0;
+      memcpy(buf + 1, part.c_str(), part.length());
+      bleOut->setValue(buf, part.length() + 1);
+      return;
+    }
+    blePendingCmd = cmd;
+    bleCmdReady = true;
+  }
+};
+
+class CfgCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) {
+    auto v = c->getValue();
+    if (v.length() < 1) return;
+    uint8_t flags = (uint8_t)v[0];
+    if (flags & 1) bleCfgBuf = "";
+    for (size_t i = 1; i < (size_t)v.length(); i++) bleCfgBuf += (char)v[i];
+    if (flags & 2) { blePendingCfg = bleCfgBuf; bleCfgBuf = ""; bleCfgReady = true; }
+  }
+};
+
+class SrvCallbacks : public BLEServerCallbacks {
+  void onDisconnect(BLEServer *s) { BLEDevice::startAdvertising(); }  // let the phone reconnect
+};
+
+void setupBle() {
+  BLEDevice::init(BLE_NAME);
+  BLEDevice::setMTU(517);
+  BLEServer *srv = BLEDevice::createServer();
+  srv->setCallbacks(new SrvCallbacks());
+  BLEService *svc = srv->createService(BLE_SVC);
+  BLECharacteristic *cmd = svc->createCharacteristic(BLE_CMD, BLECharacteristic::PROPERTY_WRITE);
+  cmd->setCallbacks(new CmdCallbacks());
+  BLECharacteristic *cfg = svc->createCharacteristic(BLE_CFG, BLECharacteristic::PROPERTY_WRITE);
+  cfg->setCallbacks(new CfgCallbacks());
+  bleState = svc->createCharacteristic(BLE_STATE, BLECharacteristic::PROPERTY_READ);
+  bleOut = svc->createCharacteristic(BLE_OUT, BLECharacteristic::PROPERTY_READ);
+  svc->start();
+  BLEAdvertising *adv = BLEDevice::getAdvertising();
+  adv->addServiceUUID(BLE_SVC);
+  adv->setScanResponse(true);
+  BLEDevice::startAdvertising();
+}
+
+String bleStateJson() {
+  String s = stateJson();
+  s.remove(s.length() - 1);  // drop the closing brace
+  s += ",\"cfgSeq\":"; s += String(cfgSeq);
+  s += ",\"cfgResult\":\""; s += cfgResult; s += "\"}";
+  return s;
+}
+
+void bleLoop() {
+  if (bleCmdReady) { bleCmdReady = false; doCommand(blePendingCmd); }
+  if (bleCfgReady) {
+    bleCfgReady = false;
+    String err;
+    bool restart = applyConfig(blePendingCfg, err);
+    cfgSeq++;
+    if (err.length()) cfgResult = "error: " + err;
+    else { saveConfig(blePendingCfg); cfgResult = restart ? "restart" : "ok"; }
+    bleState->setValue(bleStateJson().c_str());
+    if (restart && !err.length()) { delay(800); ESP.restart(); }
+  }
+  static uint32_t lastState = 0;
+  if (millis() - lastState > 200) { lastState = millis(); bleState->setValue(bleStateJson().c_str()); }
+}
+#endif
+
 void setupRoutes() {
   server.on("/", HTTP_GET, []() {
     server.sendHeader("Content-Encoding", "gzip");
@@ -313,22 +432,10 @@ void setupRoutes() {
     sendJson(restart ? "{\"ok\":true,\"restart\":true}" : "{\"ok\":true}", 200);
     if (restart) { delay(300); ESP.restart(); }
   });
-  server.on("/api/start", HTTP_POST, []() {
-    if (!running) { msBase = millis(); running = true; }
-    sendJson(stateJson(), 200);
-  });
-  server.on("/api/pause", HTTP_POST, []() {
-    if (running) { tBase = clockNow(); running = false; }
-    sendJson(stateJson(), 200);
-  });
-  server.on("/api/reset", HTTP_POST, []() {
-    running = false; tBase = LEAD_IN;
-    sendJson(stateJson(), 200);
-  });
-  server.on("/api/test", HTTP_POST, []() {
-    testUntil = millis() + 15000;
-    sendJson(stateJson(), 200);
-  });
+  server.on("/api/start", HTTP_POST, []() { doCommand("start"); sendJson(stateJson(), 200); });
+  server.on("/api/pause", HTTP_POST, []() { doCommand("pause"); sendJson(stateJson(), 200); });
+  server.on("/api/reset", HTTP_POST, []() { doCommand("reset"); sendJson(stateJson(), 200); });
+  server.on("/api/test", HTTP_POST, []() { doCommand("test"); sendJson(stateJson(), 200); });
   // Captive portal: any other address goes to the control page.
   server.onNotFound([]() {
     server.sendHeader("Location", "http://192.168.4.1/", true);
@@ -389,6 +496,9 @@ void setup() {
   dns.start(53, "*", WiFi.softAPIP());
   setupRoutes();
   server.begin();
+#ifdef USE_BLE
+  setupBle();
+#endif
   Serial.printf("Pace lights ready. Wi-Fi: %s  Page: http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 #ifdef WOKWI_DEMO
   Serial.println("Wokwi demo: lane 1 = 10x100 @1:40 hold 1:10, 4 swimmers 5s apart (swimmer 3 holds 1:15). Lane 2 = 500 race splits, goal 5:10.");
@@ -401,6 +511,9 @@ uint32_t lastFrame = 0;
 void loop() {
   dns.processNextRequest();
   server.handleClient();
+#ifdef USE_BLE
+  bleLoop();
+#endif
   if (millis() - lastFrame < 20) return;  // about 50 frames a second
   lastFrame = millis();
   if (millis() < testUntil) {
