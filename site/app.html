@@ -55,6 +55,8 @@
 html, body { margin: 0; }
 #revList { flex-direction: column; align-items: flex-start; }
 #revList label { display: flex; align-items: center; gap: 8px; }
+#revList .laneRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+#revList .laneRow b { min-width: 52px; }
 body {
   background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.45;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
@@ -210,8 +212,10 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", colorOrder: "GRB", lanes: [newLane(0)] };
   // ---------- strip layout (same math as the firmware's StripGeo) ----------
   // Where each LED sits, in yards from the start wall. LEDs outside 0..25 stay dark.
-  const geo = () => {
-    const n = state.ledsPerLane;
+  // Each lane can have its own LED count while lanes are being built (lane.leds; blank = LEDs per lane).
+  const laneN = (l) => (l && l.leds >= 10 ? l.leds : state.ledsPerLane);
+  const geo = (l) => {
+    const n = laneN(l);
     if (state.ledsPerM > 0) return { n, pitch: 1 / (state.ledsPerM * 0.9144), perReel: state.ledsPerReel || 0, gap: (state.gapIn || 0) / 36, far: state.anchor === "far" };
     return { n, pitch: 25 / (n - 1), perReel: 0, gap: 0, far: false };
   };
@@ -268,8 +272,10 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     }
     return { ok: true };
   }
+  // The installed app (github.io) has no lights to talk to over Wi-Fi: only Bluetooth.
+  const HOSTED = /github\.io$/.test(location.hostname);
   const api = (path, body) => {
-    if (!ble) return httpApi(path, body);
+    if (!ble) return HOSTED ? Promise.reject(new Error("not connected")) : httpApi(path, body);
     return bleDo(async () => {
       if (path === "/api/state") return bleStateRead();
       if (path === "/api/config") return body === undefined ? bleGetConfig() : bleSendConfig(body);
@@ -286,21 +292,36 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     document.getElementById("bleBtn").textContent = "Bluetooth connected";
     await loadFromDevice();
   }
+  let bleRetrying = false;
+  async function bleLost() {
+    ble = null;
+    if (bleRetrying) return;
+    bleRetrying = true;
+    setConn(false, "Bluetooth lost, reconnecting…");
+    document.getElementById("bleBtn").textContent = "Connect by Bluetooth";
+    for (let tries = 0; tries < 30 && !ble; tries++) {   // the lights restart after some changes
+      await sleep(2000);
+      try { await bleAttach(bleDev); } catch (e) {}
+    }
+    bleRetrying = false;
+    if (!ble) setConn(false, "Bluetooth lost: get within 30 ft of the box and tap Connect by Bluetooth");
+  }
+  const bleHelp = (e) => {
+    const m = (e && e.message) || String(e);
+    if (/service|characteristic/i.test(m)) return "the phone remembers an older version of the lights. Turn the phone's Bluetooth off and on, then tap Connect again";
+    if (/permission|denied|not allowed|globally disabled/i.test(m)) return "Chrome isn't allowed to use Bluetooth. Settings > Apps > Chrome > Permissions > Nearby devices > Allow";
+    if (/adapter|unavailable|turned off/i.test(m)) return "turn on the phone's Bluetooth";
+    return m;
+  };
   async function bleConnect() {
     try {
-      bleDev = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE.svc] }, { namePrefix: "MN-PaceLights" }], optionalServices: [BLE.svc] });
-      bleDev.addEventListener("gattserverdisconnected", async () => {
-        ble = null; setConn(false, "Bluetooth lost, reconnecting");
-        document.getElementById("bleBtn").textContent = "Connect by Bluetooth";
-        for (let tries = 0; tries < 30 && !ble; tries++) {   // the lights restart after some changes
-          await sleep(2000);
-          try { await bleAttach(bleDev); } catch (e) {}
-        }
-      });
+      const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE.svc] }, { namePrefix: "MN-PaceLights" }], optionalServices: [BLE.svc] });
+      if (dev !== bleDev) { bleDev = dev; dev.addEventListener("gattserverdisconnected", bleLost); }
       setConn(false, "Connecting by Bluetooth…");
       await bleAttach(bleDev);
     } catch (e) {
-      if (e && e.name !== "NotFoundError") setConn(false, "Bluetooth: " + (e.message || e));
+      ble = null;
+      if (e && e.name !== "NotFoundError") setConn(false, "Bluetooth: " + bleHelp(e));
     }
   }
   const setConn = (ok, text) => { const c = document.getElementById("conn"); if (!c) return; c.className = "conn " + (ok ? "ok" : "off"); c.textContent = text; };
@@ -323,7 +344,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     if (pb) pb.textContent = r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
     setConn(true, r.testing ? "Wiring test running" : "Connected to lights");
   };
-  const poll = () => api("/api/state").then(applyServerState).catch(() => { if (device) setConn(false, "Lost connection, retrying"); else setConn(false, "Not connected: tap Connect by Bluetooth"); });
+  const poll = () => (HOSTED && !ble) ? Promise.resolve() : api("/api/state").then(applyServerState).catch(() => { if (device) setConn(false, "Lost connection, retrying"); else setConn(false, "Not connected: tap Connect by Bluetooth"); });
 
   let t = LEAD_IN, playing = false, last = null;
 
@@ -424,11 +445,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     $("ledsPerLane").value = state.ledsPerLane; $("ledsPerM").value = state.ledsPerM || ""; $("ledsPerReel").value = state.ledsPerReel || ""; $("gapIn").value = state.gapIn || ""; $("anchor").value = state.anchor || "start"; $("colorOrder").value = state.colorOrder; renderRev();
   };
   function renderRev() {
-    $("revList").innerHTML = state.lanes.map((l, i) => `<label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> Lane ${i + 1}: strip cable at far wall</label>`).join("");
-    state.lanes.forEach((l, i) => $("rev" + i).addEventListener("change", (e) => { l.reverse = e.target.checked; save(); }));
+    $("revList").innerHTML = state.lanes.map((l, i) => `<div class="laneRow"><b>Lane ${i + 1}</b>
+      <label>LEDs <input type="text" class="mono" id="lleds${i}" inputmode="numeric" style="width:80px" placeholder="${state.ledsPerLane}" value="${l.leds >= 10 ? l.leds : ""}" aria-label="Lane ${i + 1} LEDs"></label>
+      <label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> strip cable at far wall</label></div>`).join("");
+    state.lanes.forEach((l, i) => {
+      $("rev" + i).addEventListener("change", (e) => { l.reverse = e.target.checked; save(); resize(); });
+      $("lleds" + i).addEventListener("change", (e) => { const v = parseInt(e.target.value); l.leds = v >= 10 && v <= 1600 ? v : 0; e.target.value = l.leds || ""; save(); resize(); });
+    });
   }
   $("bright").addEventListener("input", (e) => { state.brightness = +e.target.value; save(); });
-  $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1600) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); resize(); });
+  $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1600) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); renderRev(); resize(); });
   const numSet = (id, key, max) => $(id).addEventListener("change", (e) => { const v = parseFloat(e.target.value); state[key] = v > 0 && v <= max ? v : 0; e.target.value = state[key] || ""; save(); resize(); });
   numSet("ledsPerM", "ledsPerM", 200); numSet("ledsPerReel", "ledsPerReel", 1600); numSet("gapIn", "gapIn", 240);
   $("anchor").addEventListener("change", (e) => { state.anchor = e.target.value; save(); resize(); });
@@ -726,16 +752,17 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     H = state.lanes.length * laneH() + 12;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const g = geo(), inPool = ledsInPool(g, false);
-    $("ledInfo").textContent = inPool < state.ledsPerLane ? `${inPool} of ${state.ledsPerLane} LEDs in the pool` : `${state.ledsPerLane} LEDs per lane`;
+    $("ledInfo").textContent = state.lanes.map((l, i) => {
+      const g = geo(l), inPool = ledsInPool(g, !!l.reverse), lab = state.lanes.length > 1 ? `Lane ${i + 1}: ` : "";
+      return inPool < g.n ? `${lab}${inPool} of ${g.n} LEDs in the pool` : `${lab}${g.n} LEDs`;
+    }).join(" · ");
   }
   new ResizeObserver(resize).observe(cv.parentElement);
 
   function draw() {
     const lh = laneH();
     const wallW = 12, x0 = wallW + 8, x1 = W - wallW - 8, span = x1 - x0;
-    const g = geo();
-    const unitPx = span / L, step = unitPx * g.pitch;
+    const unitPx = span / L;
     const col = { water: css("--water"), water2: css("--water-2"), tile: css("--tile-line"), wall: css("--wall"), ra: css("--rope-a"), rb: css("--rope-b") };
 
     ctx.clearRect(0, 0, W, H);
@@ -758,6 +785,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
         }
       }
       // yard positions of this lane's LEDs that are in the pool (gaps at reel joins show as breaks)
+      const g = geo(l), step = unitPx * g.pitch;
       const ys = []; for (let q = 0; q < g.n; q++) { const y = ledYd(g, !!l.reverse, q); if (y >= -1e-6 && y <= L + 1e-6) ys.push(y); }
       ys.sort((p, q) => p - q);
       if (step >= 3) { ctx.fillStyle = "rgba(255,255,255,0.10)"; ys.forEach((y) => ctx.fillRect(x0 + y * unitPx - 0.75, cy - 0.75, 1.5, 1.5)); }
@@ -831,8 +859,11 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       cfg.lanes.forEach(fixLane);
       state = { ...state, ...cfg }; state.lanes = state.lanes.slice(0, MAX_LANES);
       syncTop(); renderCards(); resize();
+      await poll();
+    } else {
+      await poll();          // brand-new controller with nothing saved: give it this phone's setup
+      if (device) save();
     }
-    return poll();
   }
   loadFromDevice().catch(() => setConn(false, "Not connected: tap Connect by Bluetooth"));
   setInterval(poll, 1000);
