@@ -123,7 +123,7 @@ StripGeo geo(int lane) {
     g.gap = gapIn / 36.0f;
     g.far = anchorFar;
   } else {                                   // stretch to fit, as before
-    g.pitch = POOL_YD / (g.n - 1);
+    g.pitch = poolFloor().len / (g.n - 1);
     g.perReel = 0; g.gap = 0; g.far = false;
   }
   return g;
@@ -223,6 +223,12 @@ bool applyConfig(const String &json, String &err) {
   ledsPerReel = (uint16_t)constrain((int)numOr(doc["ledsPerReel"], 0), 0, MAX_LEDS_PER_LANE);
   gapIn = constrain(numOr(doc["gapIn"], 0), 0.0f, 240.0f);
   { const char *an = doc["anchor"] | "start"; anchorFar = strcmp(an, "far") == 0; }
+  {  // pool floor profile: [[feet from start wall, depth feet], ...]
+    float fx[16], fd[16]; int fn = 0;
+    JsonArray fa = doc["floor"].as<JsonArray>();
+    for (JsonVariant v : fa) { if (fn >= 16) break; fx[fn] = v[0] | 0.0f; fd[fn] = v[1] | 0.0f; fn++; }
+    setPoolFloor(fx, fd, fn);
+  }
   lightLenYd = constrain(numOr(doc["lightLen"], lightLenYd), 0.5f, 10.0f);
   brightness = (uint8_t)constrain((int)numOr(doc["brightness"], brightness), 5, 255);
   const char *co = doc["colorOrder"] | "GRB";

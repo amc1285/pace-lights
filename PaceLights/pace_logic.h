@@ -122,20 +122,64 @@ inline SwimState swimmerState(const Lane &l, int k, float t) {
 // LEDs that land outside 0..25 yd (up a wall, on the deck) stay dark.
 struct StripGeo { int n; float pitch; int perReel; float gap; bool far; };
 
+// Pool floor: a sloped bottom is longer than the 25 yd of water above it, so a
+// strip lying on the floor drifts behind true yards toward the deep end. The
+// profile maps between yards (horizontal, from the start wall) and distance
+// along the floor. No profile = flat floor.
+struct PoolFloor { int n = 0; float x[16]; float f[16]; float len = POOL_YD; };
+inline PoolFloor &poolFloor() { static PoolFloor p; return p; }
+// xFt: feet from the start wall, dFt: depth in feet, in order. n < 2 clears it.
+inline void setPoolFloor(const float *xFt, const float *dFt, int n) {
+  PoolFloor &p = poolFloor();
+  p.n = 0; p.len = POOL_YD;
+  if (n < 2) return;
+  float px[18], pd[18]; int m = 0;
+  if (xFt[0] > 0) { px[m] = 0; pd[m++] = dFt[0]; }
+  for (int i = 0; i < n && m < 16; i++) {
+    float x = xFt[i] < 0 ? 0 : (xFt[i] > 75 ? 75 : xFt[i]);
+    if (m && x <= px[m - 1]) continue;
+    px[m] = x; pd[m++] = dFt[i];
+  }
+  if (px[m - 1] < 75 && m < 16) { px[m] = 75; pd[m] = pd[m - 1]; m++; }
+  if (m < 2 || px[m - 1] < 75) return;
+  float f = 0;
+  for (int i = 0; i < m; i++) {
+    if (i) f += sqrtf((px[i] - px[i - 1]) * (px[i] - px[i - 1]) + (pd[i] - pd[i - 1]) * (pd[i] - pd[i - 1])) / 3.0f;
+    p.x[i] = px[i] / 3.0f; p.f[i] = f;
+  }
+  p.n = m; p.len = f;
+}
+inline float floorFromYd(float y) {
+  const PoolFloor &p = poolFloor();
+  if (p.n < 2 || y <= 0) return y;
+  if (y >= POOL_YD) return p.len + (y - POOL_YD);
+  for (int i = 0; i + 1 < p.n; i++)
+    if (y <= p.x[i + 1]) return p.f[i] + (y - p.x[i]) / (p.x[i + 1] - p.x[i]) * (p.f[i + 1] - p.f[i]);
+  return p.len;
+}
+inline float ydFromFloor(float s) {
+  const PoolFloor &p = poolFloor();
+  if (p.n < 2 || s <= 0) return s;
+  if (s >= p.len) return POOL_YD + (s - p.len);
+  for (int i = 0; i + 1 < p.n; i++)
+    if (s <= p.f[i + 1]) return p.x[i] + (s - p.f[i]) / (p.f[i + 1] - p.f[i]) * (p.x[i + 1] - p.x[i]);
+  return POOL_YD;
+}
+
 inline float geoU(const StripGeo &g, int q) {
   return q * g.pitch + (g.perReel > 0 ? (float)(q / g.perReel) * g.gap : 0.0f);
 }
 inline float geoLen(const StripGeo &g) { return geoU(g, g.n - 1); }
 // Data input at the start wall unless reverse.
 inline float ledYd(const StripGeo &g, bool reverse, int q) {
-  float u = geoU(g, q), L = geoLen(g);
-  if (!reverse) return g.far ? POOL_YD - (L - u) : u;
-  return g.far ? L - u : POOL_YD - u;
+  float u = geoU(g, q), L = geoLen(g), F = poolFloor().len;
+  float s = !reverse ? (g.far ? F - (L - u) : u) : (g.far ? L - u : F - u);   // along the floor
+  return ydFromFloor(s);
 }
 inline float uForYd(const StripGeo &g, bool reverse, float y) {
-  float L = geoLen(g);
-  if (!reverse) return g.far ? y - POOL_YD + L : y;
-  return g.far ? L - y : POOL_YD - y;
+  float L = geoLen(g), F = poolFloor().len, s = floorFromYd(y);
+  if (!reverse) return g.far ? s - F + L : s;
+  return g.far ? L - s : F - s;
 }
 // Approximate (fractional) LED index at distance u along the strip.
 inline float qApprox(const StripGeo &g, float u) {
