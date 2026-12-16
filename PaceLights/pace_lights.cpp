@@ -422,23 +422,31 @@ void onBleCfg(BLECharacteristic &c, const BLEConnInfo &) {
 
 void setupBle() {
   BLE.setMTU(517);                    // must come before begin()
-  BLE.begin(BLE_NAME);
-  if (!BLE.isInitialized()) { Serial.println("Bluetooth did not start"); return; }
+  Serial.printf("BT: free memory %u (largest block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  BTStatus st = BLE.begin(BLE_NAME);
+  if (!st || !BLE.isInitialized()) { Serial.printf("BT: did not start (%s)\n", st.toString()); return; }
   bleSrv = BLE.createServer();
+  if (!bleSrv) { Serial.println("BT: no server"); return; }
+  bleSrv.onConnect([](BLEServer, const BLEConnInfo &c) { Serial.printf("BT: phone connected (MTU %d)\n", c.getMTU()); });
+  bleSrv.onDisconnect([](BLEServer, const BLEConnInfo &, uint8_t reason) { Serial.printf("BT: phone disconnected (reason 0x%02X)\n", reason); });
   BLEService svc = bleSrv.createService(UUID_SVC);
+  if (!svc) { Serial.println("BT: no service"); return; }
   bleCmdChr = svc.createCharacteristic(UUID_CMD, BLEProperty::Write, BLEPermission::WriteOpen);
   bleCmdChr.onWrite(onBleCmd);
   bleCfgChr = svc.createCharacteristic(UUID_CFG, BLEProperty::Write, BLEPermission::WriteOpen);
   bleCfgChr.onWrite(onBleCfg);
   bleState = svc.createCharacteristic(UUID_STATE, BLEProperty::Read, BLEPermission::ReadOpen);
   bleOut = svc.createCharacteristic(UUID_OUT, BLEProperty::Read, BLEPermission::ReadOpen);
+  if (!bleCmdChr || !bleCfgChr || !bleState || !bleOut) Serial.println("BT: a characteristic failed");
   bleSrv.advertiseOnDisconnect(true);  // let the phone reconnect
-  bleSrv.start();
+  st = bleSrv.start();
+  Serial.printf("BT: server start %s\n", st.toString());
   BLEAdvertising adv = BLE.getAdvertising();
   adv.addServiceUUID(UUID_SVC);
   adv.setName(BLE_NAME);
   adv.setScanResponse(true);
-  BLE.startAdvertising();
+  st = BLE.startAdvertising();
+  Serial.printf("BT: advertising %s as %s\n", st.toString(), BLE_NAME);
 }
 
 String bleStateJson() {
