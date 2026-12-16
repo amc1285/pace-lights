@@ -81,7 +81,9 @@ uint8_t regBoard = 255;
 int maxLanes() { return board == BOARD_GLEDOPTO ? 4 : MAX_LANES; }
 String configJson;               // last saved config, served back to the page
 
-CRGB leds[MAX_LANES][MAX_LEDS_PER_LANE];
+// LED buffers are allocated at power-on for the lanes in use only, after Bluetooth
+// and Wi-Fi have started (Bluetooth needs a big block of free memory to start).
+CRGB *leds[MAX_LANES] = {nullptr};
 // What the LED driver was set up with at power-on. Changing lanes or LED counts restarts.
 uint8_t regLanes = 0;
 uint16_t regLeds[MAX_LANES];
@@ -131,6 +133,7 @@ StripGeo geo(int lane) {
 
 void setPx(int lane, int idx, CRGB c) {
   if (idx < 0 || idx >= nLeds(lane)) return;
+  if (!leds[lane] || idx >= regLeds[lane]) return;   // lane not set up since power-on
   leds[lane][idx] = orderColor(c);
 }
 
@@ -156,7 +159,8 @@ void litRange(int lane, const Lane &l, float a, float b, CRGB color, float lead,
 }
 
 void drawLane(int i, float t) {
-  fill_solid(leds[i], nLeds(i), CRGB::Black);
+  if (!leds[i]) return;
+  fill_solid(leds[i], regLeds[i], CRGB::Black);
   if (i >= numLanes) return;
   const Lane &l = lanes[i];
   for (int k = l.swimmers - 1; k >= 0; k--) {  // swimmer 1 drawn last, on top
@@ -531,8 +535,30 @@ void setup() {
   { String err; applyConfig(DEMO_CONFIG, err); }
 #endif
 
-  // Only the lanes in use get LED data.
-  for (int i = 0; i < MAX_LANES; i++) regLeds[i] = nLeds(i);
+  // Bluetooth first, while the most memory is free.
+#ifdef USE_BLE
+  setupBle();
+#endif
+#ifdef WOKWI_DEMO
+  WiFi.mode(WIFI_STA);
+  WiFi.begin("Wokwi-GUEST", "", 6);  // the simulator's built-in network
+#else
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASS);
+#endif
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  dns.start(53, "*", WiFi.softAPIP());
+  setupRoutes();
+  server.begin();
+
+  // Only the lanes in use get LED data, and LED memory.
+  for (int i = 0; i < MAX_LANES; i++) {
+    regLeds[i] = nLeds(i);
+    if (i < numLanes) {
+      leds[i] = (CRGB *)calloc(regLeds[i], sizeof(CRGB));
+      if (!leds[i]) { Serial.printf("No memory for lane %d LEDs\n", i + 1); numLanes = i; break; }
+    }
+  }
   if (board == BOARD_GLEDOPTO) {
     pinMode(GL_RELAY, OUTPUT);
     digitalWrite(GL_RELAY, relayHigh ? HIGH : LOW);   // power on to the strips
@@ -559,21 +585,7 @@ void setup() {
   FastLED.setBrightness(brightness);
   FastLED.setMaxRefreshRate(60);
   FastLED.clear(true);
-
-#ifdef WOKWI_DEMO
-  WiFi.mode(WIFI_STA);
-  WiFi.begin("Wokwi-GUEST", "", 6);  // the simulator's built-in network
-#else
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(AP_SSID, AP_PASS);
-#endif
-  WiFi.setTxPower(WIFI_POWER_19_5dBm);
-  dns.start(53, "*", WiFi.softAPIP());
-  setupRoutes();
-  server.begin();
-#ifdef USE_BLE
-  setupBle();
-#endif
+  Serial.printf("Free memory: %u bytes (largest block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   Serial.printf("Pace lights ready. Wi-Fi: %s  Page: http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 #ifdef WOKWI_DEMO
   Serial.println("Wokwi demo: lane 1 = 10x100 @1:40 hold 1:10, 4 swimmers 5s apart (swimmer 3 holds 1:15). Lane 2 = 500 race splits, goal 5:10.");
@@ -595,7 +607,7 @@ void loop() {
     drawTest();
   } else {
     float t = clockNow();
-    for (int i = 0; i < numLanes; i++) drawLane(i, t);
+    for (int i = 0; i < numLanes && i < regLanes; i++) drawLane(i, t);
   }
   FastLED.show();
 #ifdef WOKWI_DEMO
