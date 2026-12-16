@@ -77,6 +77,19 @@ On a lane card, open **Underwaters**, set the distance (up to 15 yd), the speed 
 
 ## Wiring
 
+### Gledopto Elite GL-C-618WL (default board, lanes 1-4)
+
+The level shifter is built in: no breadboard, chip, resistor or 5V USB converter.
+
+- DROK 12V out → the board's power screw terminals (V+ / V−).
+- Each lane's lead → one output terminal: red → V+, green → DATA, black and white (BI) → GND.
+- Outputs: lane 1 = IO16, lane 2 = IO12, lane 3 = IO4, lane 4 = IO2. The firmware turns on the board's output relay (GPIO18) at power-up.
+- Flash over the board's USB-C port, powered from a wall charger. In the app, Light settings → **Controller board** must say Gledopto (the default).
+
+### ESP32 + SN74AHCT125 chip (lanes 1-6)
+
+Pick **ESP32 + level-shifter chip** under Light settings → Controller board.
+
 Power path: Craftsman battery adapter → watt meter → DROK converter (in) → DROK 12V out → one 7.5A fuse per lane → that lane's strip +12V and GND. Run the 18AWG cable along the deck to the far wall and connect it to the far end of the strip too (+12V and GND).
 
 ESP32 power: DROK 12V out → 12V-to-5V USB converter → USB cable → ESP32.
