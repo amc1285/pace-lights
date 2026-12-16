@@ -161,6 +161,10 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   <details class="card settings" id="settings">
     <summary>Light settings and wiring test</summary>
     <div class="race-row">
+      <label class="field"><span class="lbl">Controller board</span><select id="board"><option value="gledopto">Gledopto Elite GL-C-618WL (4 lanes)</option><option value="chip">ESP32 + level-shifter chip (6 lanes)</option></select></label>
+      <label class="field" id="relayRow"><span class="lbl">Output relay</span><label><input type="checkbox" id="relayHigh"> on when pin high (only if strips stay dark)</label></label>
+    </div>
+    <div class="race-row">
       <label class="field"><span class="lbl">LEDs per lane</span><input type="text" class="mono" id="ledsPerLane" inputmode="numeric" style="width:90px"></label>
       <label class="field"><span class="lbl">LEDs per meter</span><input type="text" class="mono" id="ledsPerM" inputmode="numeric" placeholder="fit" style="width:70px"></label>
       <label class="field"><span class="lbl">LEDs per reel</span><input type="text" class="mono" id="ledsPerReel" inputmode="numeric" placeholder="none" style="width:70px"></label>
@@ -171,7 +175,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       <button class="btn small" id="testBtn">Run wiring test</button>
     </div>
     <div id="revList" class="race-row"></div>
-    <p class="meta">LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. Strip layout: LEDs per meter (60) lets the lights use real distances; leave it blank to stretch all LEDs evenly over 25 yd. LEDs per reel (300) and Gap at joins (14) skip the dark connector between reels. "Far wall" puts the last LED against the far wall and counts back from there; LEDs that end up on the start wall or deck stay dark. Wiring test (15 seconds): the whole strand lights up, a different color each yard: red, orange, yellow, green, blue, then repeating, so a red yard starts at 0, 5, 10, 15 and 20 yards and the last yard at the far wall is blue. If the first yard isn&#39;t red, change Color order. If red is at the far wall instead, check &quot;Strip cable at far wall&quot; for that lane. LEDs that land on the wall or deck glow dim white.</p>
+    <p class="meta">Controller board: pick the board in the box (changing it restarts the controller). The Gledopto's relay powers its 4 output terminals; leave "on when pin high" off unless the wiring test leaves every strip dark. LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. Strip layout: LEDs per meter (60) lets the lights use real distances; leave it blank to stretch all LEDs evenly over 25 yd. LEDs per reel (300) and Gap at joins (14) skip the dark connector between reels. "Far wall" puts the last LED against the far wall and counts back from there; LEDs that end up on the start wall or deck stay dark. Wiring test (15 seconds): the whole strand lights up, a different color each yard: red, orange, yellow, green, blue, then repeating, so a red yard starts at 0, 5, 10, 15 and 20 yards and the last yard at the far wall is blue. If the first yard isn&#39;t red, change Color order. If red is at the far wall instead, check &quot;Strip cable at far wall&quot; for that lane. LEDs that land on the wall or deck glow dim white.</p>
   </details>
 
   <footer>
@@ -205,7 +209,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5, mode: "pace" });
   const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
 
-  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", colorOrder: "GRB", lanes: [newLane(0)] };
+  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", colorOrder: "GRB", board: "gledopto", relayHigh: false, lanes: [newLane(0)] };
   // ---------- strip layout (same math as the firmware's StripGeo) ----------
   // Where each LED sits, in yards from the start wall. LEDs outside 0..25 stay dark.
   // Each lane can have its own LED count while lanes are being built (lane.leds; blank = LEDs per lane).
@@ -435,8 +439,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   // ---------- top controls ----------
   const $ = (id) => document.getElementById(id);
   const laneSel = $("laneCount"), playBtn = $("play");
-  for (let i = 1; i <= MAX_LANES; i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
+  // The Gledopto board has 4 outputs; the chip board has 6.
+  const maxLanes = () => (state.board === "chip" ? MAX_LANES : 4);
+  const fillLaneSel = () => {
+    laneSel.innerHTML = "";
+    for (let i = 1; i <= maxLanes(); i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
+  };
   const syncTop = () => {
+    if (state.board !== "chip") state.board = "gledopto";
+    fillLaneSel(); state.lanes = state.lanes.slice(0, maxLanes());
+    $("board").value = state.board; $("relayHigh").checked = !!state.relayHigh; $("relayRow").style.display = state.board === "gledopto" ? "" : "none";
     laneSel.value = state.lanes.length; $("lightLen").value = state.lightLen; $("bright").value = state.brightness;
     $("ledsPerLane").value = state.ledsPerLane; $("ledsPerM").value = state.ledsPerM || ""; $("ledsPerReel").value = state.ledsPerReel || ""; $("gapIn").value = state.gapIn || ""; $("anchor").value = state.anchor || "start"; $("colorOrder").value = state.colorOrder; renderRev();
   };
@@ -455,6 +467,8 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   numSet("ledsPerM", "ledsPerM", 200); numSet("ledsPerReel", "ledsPerReel", 1600); numSet("gapIn", "gapIn", 240);
   $("anchor").addEventListener("change", (e) => { state.anchor = e.target.value; save(); resize(); });
   $("colorOrder").addEventListener("change", (e) => { state.colorOrder = e.target.value; save(); });
+  $("board").addEventListener("change", (e) => { state.board = e.target.value; syncTop(); save(); renderCards(); resize(); });
+  $("relayHigh").addEventListener("change", (e) => { state.relayHigh = e.target.checked; save(); });
   $("testBtn").addEventListener("click", () => { if (device) api("/api/test", "").then(applyServerState).catch(() => {}); });
   syncTop();
   laneSel.addEventListener("change", () => {
