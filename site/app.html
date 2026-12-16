@@ -175,7 +175,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       <label class="field"><span class="lbl">Gap at joins (in)</span><input type="text" class="mono" id="gapIn" inputmode="decimal" placeholder="0" style="width:70px"></label>
     </div>
     <div class="race-row">
-      <label class="field" style="flex:1 1 100%"><span class="lbl">Pool floor: feet from start wall : depth (blank = flat)</span><input type="text" class="mono" id="floor" placeholder="0:4, 20:4'3, 32:5, 38:7, 44:9, 52:11'5, 57:12, 75:12" style="width:100%"></label>
+      <label class="field"><span class="lbl">Pool</span><select id="pool"></select></label>
       <span class="meta" id="floorInfo"></span>
       <label class="field"><span class="lbl">Lights line up at</span><select id="anchor"><option value="start">Start wall (first LED)</option><option value="far">Far wall (last LED)</option></select></label>
       <label class="field"><span class="lbl">Color order</span><select id="colorOrder">
@@ -217,11 +217,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5, mode: "pace" });
   const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
 
-  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", floor: [], colorOrder: "GRB", board: "gledopto", relayHigh: false, lanes: [newLane(0)] };
+  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", pool: "flat", floor: [], colorOrder: "GRB", board: "gledopto", relayHigh: false, lanes: [newLane(0)] };
   // ---------- strip layout (same math as the firmware's StripGeo) ----------
   // Where each LED sits, in yards from the start wall. LEDs outside 0..25 stay dark.
   // Each lane can have its own LED count while lanes are being built (lane.leds; blank = LEDs per lane).
   const laneN = (l) => (l && l.leds >= 10 ? l.leds : state.ledsPerLane);
+  // Pools with a sloped bottom: [feet from start wall, depth in feet]. Add new pools here.
+  const POOLS = {
+    flat: { name: "Flat floor (any pool)", floor: [] },
+    mn: { name: "Millard North", floor: [[0, 4], [20, 4.25], [32, 5], [38, 7], [44, 9], [52, 11 + 5 / 12], [57, 12], [75, 12]] },
+  };
   // Pool floor profile: a sloped bottom is longer than 25 yd, so LEDs on the floor
   // are placed by distance along the floor and converted back to yards.
   const floorProf = () => {
@@ -475,7 +480,8 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     fillLaneSel(); state.lanes = state.lanes.slice(0, maxLanes());
     $("board").value = state.board; $("relayHigh").checked = !!state.relayHigh; $("relayRow").style.display = state.board === "gledopto" ? "" : "none";
     laneSel.value = state.lanes.length; $("lightLen").value = state.lightLen; $("bright").value = state.brightness;
-    $("ledsPerLane").value = state.ledsPerLane; $("ledsPerM").value = state.ledsPerM || ""; $("ledsPerReel").value = state.ledsPerReel || ""; $("gapIn").value = state.gapIn || ""; $("floor").value = (state.floor || []).map(([x, d]) => `${+x.toFixed(2)}:${+d.toFixed(2)}`).join(", "); showFloor(); $("anchor").value = state.anchor || "start"; $("colorOrder").value = state.colorOrder; renderRev();
+    $("ledsPerLane").value = state.ledsPerLane; $("ledsPerM").value = state.ledsPerM || ""; $("ledsPerReel").value = state.ledsPerReel || ""; $("gapIn").value = state.gapIn || ""; if (!POOLS[state.pool]) state.pool = "flat";
+    state.floor = POOLS[state.pool].floor; $("pool").value = state.pool; showFloor(); $("anchor").value = state.anchor || "start"; $("colorOrder").value = state.colorOrder; renderRev();
   };
   function renderRev() {
     $("revList").innerHTML = state.lanes.map((l, i) => `<div class="laneRow"><b>Lane ${i + 1}</b>
@@ -489,17 +495,15 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   $("bright").addEventListener("input", (e) => { state.brightness = +e.target.value; save(); });
   $("ledsPerLane").addEventListener("change", (e) => { const v = parseInt(e.target.value); if (v >= 10 && v <= 1600) state.ledsPerLane = v; e.target.value = state.ledsPerLane; save(); renderRev(); resize(); });
   const numSet = (id, key, max) => $(id).addEventListener("change", (e) => { const v = parseFloat(e.target.value); state[key] = v > 0 && v <= max ? v : 0; e.target.value = state[key] || ""; save(); resize(); });
-  // "11'5" or 11.42 feet
-  const ftVal = (t) => { const m = String(t).trim().match(/^(\d+(?:\.\d+)?)\s*(?:'\s*(\d+(?:\.\d+)?)?\s*"?)?$/); return m ? +m[1] + (m[2] ? +m[2] / 12 : 0) : NaN; };
+  $("pool").innerHTML = Object.entries(POOLS).map(([k, p]) => `<option value="${k}">${p.name}</option>`).join("");
   function showFloor() {
     const p = floorProf(), el = $("floorInfo");
     if (!el) return;
-    el.textContent = p ? `Floor is ${(p.len * 3).toFixed(1)} ft long, ${Math.round((p.len * 3 - 75) * 12)} in more than 25 yd` : "Flat floor";
+    el.textContent = p ? `Sloped floor: ${(p.len * 3).toFixed(1)} ft long, ${Math.round((p.len * 3 - 75) * 12)} in more than 25 yd` : "";
   }
-  $("floor").addEventListener("change", (e) => {
-    const pts = e.target.value.split(",").map((t) => t.split(":")).filter((a) => a.length === 2).map(([x, d]) => [ftVal(x), ftVal(d)]).filter(([x, d]) => isFinite(x) && isFinite(d)).slice(0, 16);
-    state.floor = pts.length >= 2 ? pts : [];
-    e.target.value = state.floor.map(([x, d]) => `${+x.toFixed(2)}:${+d.toFixed(2)}`).join(", ");
+  $("pool").addEventListener("change", (e) => {
+    state.pool = POOLS[e.target.value] ? e.target.value : "flat";
+    state.floor = POOLS[state.pool].floor;
     showFloor(); save(); renderRev(); resize();
   });
   numSet("ledsPerM", "ledsPerM", 200); numSet("ledsPerReel", "ledsPerReel", 1600); numSet("gapIn", "gapIn", 240);
