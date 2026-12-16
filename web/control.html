@@ -339,6 +339,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     if (/adapter|unavailable|turned off/i.test(m)) return "turn on the phone's Bluetooth";
     return m;
   };
+  const bleMsg = (e) => { const m = (e && e.message) || String(e), h = bleHelp(e); return h === m ? m : `${h} (${m})`; };
   async function bleConnect() {
     try {
       const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE.svc] }, { namePrefix: "MN-PaceLights" }], optionalServices: [BLE.svc] });
@@ -347,7 +348,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       await bleAttach(bleDev);
     } catch (e) {
       ble = null;
-      if (e && e.name !== "NotFoundError") setConn(false, "Bluetooth: " + bleHelp(e));
+      if (e && e.name !== "NotFoundError") setConn(false, "Bluetooth: " + bleMsg(e));
     }
   }
   const setConn = (ok, text) => { const c = document.getElementById("conn"); if (!c) return; c.className = "conn " + (ok ? "ok" : "off"); c.textContent = text; };
