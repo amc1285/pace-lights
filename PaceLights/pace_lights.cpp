@@ -25,8 +25,15 @@
 #define MAX_LANES 6
 #define MAX_LEDS_PER_LANE 1600   // 25 yd at 60 LEDs/m is 1372; five 5 m reels are 1500
 
-// Data pins for lanes 1-6. Each goes through the 74AHCT125 level shifter
-// (lanes 1-4 on chip 1, lanes 5-6 on chip 2).
+// Two controller boards are supported (Light settings > Controller board):
+//  Gledopto Elite GL-C-618WL (default): level shifter built in, lanes 1-4 on IO16, IO12, IO4, IO2.
+//    Its relay on GPIO18 switches power to the 4 output terminals; GPIO17 is its button.
+//  ESP32 + 74AHCT125 chip: lanes 1-6 on the pins below (lanes 1-4 on chip 1, 5-6 on chip 2).
+#define GL_L1 16
+#define GL_L2 12
+#define GL_L3 4
+#define GL_L4 2
+#define GL_RELAY 18
 #define PIN_L1 18
 #define PIN_L2 17
 #define PIN_L3 16
@@ -67,6 +74,11 @@ uint16_t ledsPerReel = 0;        // 300 for 5 m reels at 60/m; 0 = no gaps
 float gapIn = 0;                 // dark inches at each reel-to-reel join
 bool anchorFar = false;          // true: last LED against the far wall
 char colorOrder[4] = "GRB";
+enum : uint8_t { BOARD_GLEDOPTO = 0, BOARD_CHIP = 1 };
+uint8_t board = BOARD_GLEDOPTO;
+bool relayHigh = false;          // Gledopto ships with its relay "inverted": outputs powered when GPIO18 is low
+uint8_t regBoard = 255;
+int maxLanes() { return board == BOARD_GLEDOPTO ? 4 : MAX_LANES; }
 String configJson;               // last saved config, served back to the page
 
 CRGB leds[MAX_LANES][MAX_LEDS_PER_LANE];
@@ -215,8 +227,12 @@ bool applyConfig(const String &json, String &err) {
   brightness = (uint8_t)constrain((int)numOr(doc["brightness"], brightness), 5, 255);
   const char *co = doc["colorOrder"] | "GRB";
   if (strlen(co) == 3) strncpy(colorOrder, co, 4);
+  const char *bd = doc["board"] | "gledopto";
+  board = strcmp(bd, "chip") == 0 ? BOARD_CHIP : BOARD_GLEDOPTO;
+  relayHigh = doc["relayHigh"] | false;
+  if (board == BOARD_GLEDOPTO && regBoard == BOARD_GLEDOPTO) digitalWrite(GL_RELAY, relayHigh ? HIGH : LOW);
 
-  numLanes = min((int)arr.size(), MAX_LANES);
+  numLanes = min((int)arr.size(), maxLanes());
   for (int i = 0; i < numLanes; i++) {
     JsonObject o = arr[i];
     Lane &l = lanes[i];
@@ -278,7 +294,7 @@ bool applyConfig(const String &json, String &err) {
   // The LED driver is set up once at power-on, so a new lane count or LED count needs a restart.
   bool needRestart = false;
   if (regLanes) {
-    if (numLanes != regLanes) needRestart = true;
+    if (numLanes != regLanes || board != regBoard) needRestart = true;
     for (int i = 0; i < numLanes && i < regLanes; i++) if (nLeds(i) != regLeds[i]) needRestart = true;
   }
   return needRestart;
@@ -480,7 +496,7 @@ void setupRoutes() {
 // Build with WOKWI_DEMO defined to run in the Wokwi online simulator: shorter
 // strips, a preset 2-lane workout, and the clock starts by itself.
 #ifdef WOKWI_DEMO
-const char *DEMO_CONFIG = "{\"lightLen\":2,\"brightness\":160,\"ledsPerLane\":100,\"colorOrder\":\"GRB\",\"lanes\":[{\"name\":\"State\",\"reps\":10,\"dist\":100,\"interval\":100,\"hold\":70,\"swimmers\":4,\"spacing\":5,\"delay\":0,\"overrides\":{\"2\":75},\"splits\":{}},{\"name\":\"Race 500\",\"reps\":1,\"dist\":500,\"interval\":480,\"hold\":330,\"swimmers\":2,\"spacing\":10,\"delay\":0,\"mode\":\"race\",\"overrides\":{},\"splits\":{\"0\":[14.1,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.6,15.6,15.6,15.6,15.6,15.5,15.3,15.2,14.9]}}]}";
+const char *DEMO_CONFIG = "{\"board\":\"chip\",\"lightLen\":2,\"brightness\":160,\"ledsPerLane\":100,\"colorOrder\":\"GRB\",\"lanes\":[{\"name\":\"State\",\"reps\":10,\"dist\":100,\"interval\":100,\"hold\":70,\"swimmers\":4,\"spacing\":5,\"delay\":0,\"overrides\":{\"2\":75},\"splits\":{}},{\"name\":\"Race 500\",\"reps\":1,\"dist\":500,\"interval\":480,\"hold\":330,\"swimmers\":2,\"spacing\":10,\"delay\":0,\"mode\":\"race\",\"overrides\":{},\"splits\":{\"0\":[14.1,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.7,15.6,15.6,15.6,15.6,15.6,15.5,15.3,15.2,14.9]}}]}";
 
 void demoReport() {
   static int lastSec = -999;
@@ -509,10 +525,19 @@ void setup() {
   { String err; applyConfig(DEMO_CONFIG, err); }
 #endif
 
-  // Only the lanes in use get LED data; the others' pins are held low so the
-  // level shifter's unused inputs don't float.
-  for (int i = 0; i < MAX_LANES; i++) {
-    regLeds[i] = nLeds(i);
+  // Only the lanes in use get LED data.
+  for (int i = 0; i < MAX_LANES; i++) regLeds[i] = nLeds(i);
+  if (board == BOARD_GLEDOPTO) {
+    pinMode(GL_RELAY, OUTPUT);
+    digitalWrite(GL_RELAY, relayHigh ? HIGH : LOW);   // power on to the strips
+    for (int i = 0; i < numLanes; i++) switch (i) {
+      case 0: FastLED.addLeds<WS2812B, GL_L1, RGB>(leds[0], regLeds[0]); break;
+      case 1: FastLED.addLeds<WS2812B, GL_L2, RGB>(leds[1], regLeds[1]); break;
+      case 2: FastLED.addLeds<WS2812B, GL_L3, RGB>(leds[2], regLeds[2]); break;
+      case 3: FastLED.addLeds<WS2812B, GL_L4, RGB>(leds[3], regLeds[3]); break;
+    }
+  } else for (int i = 0; i < MAX_LANES; i++) {
+    // unused lanes' pins are held low so the level shifter's inputs don't float
     if (i >= numLanes) { pinMode(LANE_PINS[i], OUTPUT); digitalWrite(LANE_PINS[i], LOW); continue; }
     switch (i) {
       case 0: FastLED.addLeds<WS2812B, PIN_L1, RGB>(leds[0], regLeds[0]); break;
@@ -524,6 +549,7 @@ void setup() {
     }
   }
   regLanes = numLanes;
+  regBoard = board;
   FastLED.setBrightness(brightness);
   FastLED.setMaxRefreshRate(60);
   FastLED.clear(true);
