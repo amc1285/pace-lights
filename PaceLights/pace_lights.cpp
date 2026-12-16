@@ -14,10 +14,10 @@
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <FastLED.h>
-#ifndef WOKWI_DEMO
-#include <BLE.h>   // ESP32 core 4.x Bluetooth API
-#define USE_BLE 1
-#endif
+// Bluetooth is off: Wi-Fi only (join MN-PaceLights, open http://192.168.4.1).
+// To try Bluetooth again later, uncomment these lines.
+// #include <BLE.h>
+// #define USE_BLE 1
 #include "web_page.h"
 #include "pace_logic.h"
 
