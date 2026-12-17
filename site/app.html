@@ -147,6 +147,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     <label class="field"><span class="lbl">Brightness</span><input type="range" id="bright" min="5" max="255" step="5" style="width:130px"></label>
     <label class="field"><span class="lbl">Light length (yd)</span><input type="text" class="mono" id="lightLen" inputmode="decimal" style="width:70px"></label>
     <div class="btns">
+      <button class="btn" id="party">Party</button>
       <button class="btn" id="reset">Reset</button>
       <button class="btn primary" id="play">Start</button>
     </div>
@@ -373,7 +374,9 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     playing = r.running;
     const pb = document.getElementById("play");
     if (pb) pb.textContent = r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
-    setConn(true, r.testing ? "Wiring test running" : "Connected to lights");
+    setConn(true, r.testing ? "Wiring test running" : r.party ? (r.mic ? "Party mode: lights follow the music" : "Party mode (no mic on this board)") : "Connected to lights");
+    const pt = document.getElementById("party");
+    if (pt) { pt.textContent = r.party ? "Stop party" : "Party"; pt.classList.toggle("primary", !!r.party); }
   };
   const poll = () => (HOSTED && !ble) ? Promise.resolve() : api("/api/state").then(applyServerState).catch(() => { if (device) setConn(false, "Lost connection, retrying"); else setConn(false, "Not connected: tap Connect by Bluetooth"); });
 
@@ -512,6 +515,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   $("colorOrder").addEventListener("change", (e) => { state.colorOrder = e.target.value; save(); });
   $("board").addEventListener("change", (e) => { state.board = e.target.value; syncTop(); save(); renderCards(); resize(); });
   $("relayLow").addEventListener("change", (e) => { state.relayLow = e.target.checked; save(); });
+  $("party").addEventListener("click", () => { if (device) api("/api/party", "").then(applyServerState).catch(() => {}); });
   $("testBtn").addEventListener("click", () => { if (device) api("/api/test", "").then(applyServerState).catch(() => {}); });
   syncTop();
   laneSel.addEventListener("change", () => {
