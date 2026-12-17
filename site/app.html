@@ -147,7 +147,6 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     <label class="field"><span class="lbl">Brightness</span><input type="range" id="bright" min="5" max="255" step="5" style="width:130px"></label>
     <label class="field"><span class="lbl">Light length (yd)</span><input type="text" class="mono" id="lightLen" inputmode="decimal" style="width:70px"></label>
     <div class="btns">
-      <button class="btn" id="party">Party</button>
       <button class="btn" id="reset">Reset</button>
       <button class="btn primary" id="play">Start</button>
     </div>
@@ -186,6 +185,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     <div id="revList" class="race-row"></div>
     <p class="meta">Controller board: pick the board in the box (changing it restarts the controller). The Gledopto's relay powers its 4 output terminals; leave "on when pin low" off unless the wiring test leaves every strip dark. LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. Strip layout: LEDs per meter (60) lets the lights use real distances; leave it blank to stretch all LEDs evenly over 25 yd. LEDs per reel (300) and Gap at joins (14) skip the dark connector between reels. "Far wall" puts the last LED against the far wall and counts back from there; LEDs that end up on the start wall or deck stay dark. Wiring test (15 seconds): the whole strand lights up, a different color each yard: red, orange, yellow, green, blue, then repeating, so a red yard starts at 0, 5, 10, 15 and 20 yards and the last yard at the far wall is blue. If the first yard isn&#39;t red, change Color order. If red is at the far wall instead, check &quot;Strip cable at far wall&quot; for that lane. LEDs that land on the wall or deck glow dim white.</p>
   </details>
+
+  <div class="card" id="funCard">
+    <h2 style="margin:0 0 6px;font-size:1.05rem">Fun lights</h2>
+    <p class="meta" style="margin:0 0 10px">For the end of practice or a team party. Start, Reset or the wiring test switches back to pacing.</p>
+    <div class="race-row">
+      <button class="btn" id="party">Party lights</button>
+      <button class="btn" id="music">Music lights</button>
+    </div>
+    <p class="meta" style="margin:10px 0 0"><b>Party lights</b>: colors and chases that run on their own. <b>Music lights</b>: the lane fills and pulses with the beat, using the Gledopto's built-in mic.</p>
+  </div>
 
   <footer>
     <p>Quick set: <code>10x100 @1:40 hold 1:10</code>. "@" or "on" is the interval (swim + rest), "hold" is the time for each repeat. Use <code>x</code> with no reps, or ∞ in the Reps tile, for a set that keeps going. Underwaters: <code>10x25 @:30 uw 15 at 2.5</code> runs the light 15 yards off the wall at 2.5 yd/s, then it goes dark.</p>
@@ -374,9 +383,11 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     playing = r.running;
     const pb = document.getElementById("play");
     if (pb) pb.textContent = r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
-    setConn(true, r.testing ? "Wiring test running" : r.party ? (r.mic ? "Party mode: lights follow the music" : "Party mode (no mic on this board)") : "Connected to lights");
-    const pt = document.getElementById("party");
-    if (pt) { pt.textContent = r.party ? "Stop party" : "Party"; pt.classList.toggle("primary", !!r.party); }
+    setConn(true, r.testing ? "Wiring test running" : r.fun === 1 ? "Party lights on" : r.fun === 2 ? (r.mic ? "Music lights: following the music" : "Music lights (no mic on this board, pulsing on its own)") : "Connected to lights");
+    const fun = r.fun || 0;   // 0 off, 1 party lights, 2 music lights
+    const pt = document.getElementById("party"), mu = document.getElementById("music");
+    if (pt) { pt.textContent = fun === 1 ? "Stop party lights" : "Party lights"; pt.classList.toggle("primary", fun === 1); }
+    if (mu) { mu.textContent = fun === 2 ? "Stop music lights" : "Music lights"; mu.classList.toggle("primary", fun === 2); }
   };
   const poll = () => (HOSTED && !ble) ? Promise.resolve() : api("/api/state").then(applyServerState).catch(() => { if (device) setConn(false, "Lost connection, retrying"); else setConn(false, "Not connected: tap Connect by Bluetooth"); });
 
@@ -516,6 +527,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   $("board").addEventListener("change", (e) => { state.board = e.target.value; syncTop(); save(); renderCards(); resize(); });
   $("relayLow").addEventListener("change", (e) => { state.relayLow = e.target.checked; save(); });
   $("party").addEventListener("click", () => { if (device) api("/api/party", "").then(applyServerState).catch(() => {}); });
+  $("music").addEventListener("click", () => { if (device) api("/api/music", "").then(applyServerState).catch(() => {}); });
   $("testBtn").addEventListener("click", () => { if (device) api("/api/test", "").then(applyServerState).catch(() => {}); });
   syncTop();
   laneSel.addEventListener("change", () => {
