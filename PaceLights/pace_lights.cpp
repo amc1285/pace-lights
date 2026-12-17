@@ -76,7 +76,7 @@ bool anchorFar = false;          // true: last LED against the far wall
 char colorOrder[4] = "GRB";
 enum : uint8_t { BOARD_GLEDOPTO = 0, BOARD_CHIP = 1 };
 uint8_t board = BOARD_GLEDOPTO;
-bool relayHigh = false;          // Gledopto ships with its relay "inverted": outputs powered when GPIO18 is low
+bool relayHigh = true;           // tested on a real GL-C-618WL: outputs powered when GPIO18 is high
 uint8_t regBoard = 255;
 int maxLanes() { return board == BOARD_GLEDOPTO ? 4 : MAX_LANES; }
 String configJson;               // last saved config, served back to the page
@@ -239,7 +239,9 @@ bool applyConfig(const String &json, String &err) {
   if (strlen(co) == 3) strncpy(colorOrder, co, 4);
   const char *bd = doc["board"] | "gledopto";
   board = strcmp(bd, "chip") == 0 ? BOARD_CHIP : BOARD_GLEDOPTO;
-  relayHigh = doc["relayHigh"] | false;
+  // "relayLow" (newer setting) wins; older saved setups may only have "relayHigh"
+  if (!doc["relayLow"].isNull()) relayHigh = !(doc["relayLow"] | false);
+  else relayHigh = doc["relayHigh"] | true;
   if (board == BOARD_GLEDOPTO && regBoard == BOARD_GLEDOPTO) digitalWrite(GL_RELAY, relayHigh ? HIGH : LOW);
 
   numLanes = min((int)arr.size(), maxLanes());
