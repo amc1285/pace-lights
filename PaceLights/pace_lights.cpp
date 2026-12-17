@@ -14,6 +14,7 @@
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <FastLED.h>
+#include <ESP_I2S.h>   // Gledopto's built-in PDM microphone (party mode)
 // Bluetooth is off: Wi-Fi only (join MN-PaceLights, open http://192.168.4.1).
 // To try Bluetooth again later, uncomment these lines.
 // #include <BLE.h>
@@ -99,6 +100,7 @@ bool running = false;
 float tBase = LEAD_IN;
 uint32_t msBase = 0;
 uint32_t testUntil = 0;
+bool party = false;   // party mode: lights follow the music (Gledopto mic)
 
 float clockNow() {
   return running ? tBase + (millis() - msBase) / 1000.0f : tBase;
@@ -195,6 +197,76 @@ void drawTest() {
       if (yard > 24) yard = 24;
       if (yard < 0) yard = 0;
       setPx(i, q, YARD_COLORS[yard % 5]);
+    }
+  }
+}
+
+// ---------------- party mode ----------------
+// The Gledopto Elite has a PDM microphone: clock on GPIO15, data on GPIO32.
+// A small task reads it and keeps a loudness value; the lights react to it.
+#define MIC_CLK 15
+#define MIC_DATA 32
+I2SClass mic;
+volatile float micRms = 0;
+bool micOn = false;
+void micTask(void *) {
+  static int16_t buf[256];
+  float dc = 0;
+  for (;;) {
+    size_t n = mic.readBytes((char *)buf, sizeof(buf)) / 2;
+    if (!n) { vTaskDelay(10); continue; }
+    float acc = 0;
+    for (size_t k = 0; k < n; k++) { dc += (buf[k] - dc) * 0.01f; float v = buf[k] - dc; acc += v * v; }
+    micRms = sqrtf(acc / n);
+  }
+}
+void micStart() {
+  if (micOn || board != BOARD_GLEDOPTO) return;
+  mic.setPinsPdmRx(MIC_CLK, MIC_DATA);
+  if (!mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) { Serial.println("Mic did not start"); return; }
+  micOn = true;
+  xTaskCreatePinnedToCore(micTask, "mic", 3072, nullptr, 1, nullptr, 0);
+  Serial.println("Mic on");
+}
+
+// Loudness 0..1 with automatic gain, plus beat detection. Without a mic, a 120 bpm pulse.
+float pLevel = 0, pPeak = 1, pFloor = 1e9, pAvg = 0;
+uint32_t lastBeat = 0;
+float ripples[6]; int nRipples = 0;   // beat waves running down the lane (yards)
+void partyFrame(float dt) {
+  float level; bool beat = false;
+  if (micOn) {
+    float r = micRms;
+    pFloor = min(pFloor * 1.002f + 0.5f, max(r, 1.0f));   // slowly rising noise floor
+    pPeak = max(r, pPeak * 0.997f);
+    if (pPeak < pFloor * 3) pPeak = pFloor * 3;
+    level = constrain((r - pFloor) / (pPeak - pFloor), 0.0f, 1.0f);
+    pAvg += (r - pAvg) * 0.05f;
+    if (r > pAvg * 1.6f && r > pFloor * 2.5f && millis() - lastBeat > 180) beat = true;
+  } else {
+    float ph = (millis() % 500) / 500.0f;
+    level = 0.35f + 0.65f * (1 - ph);
+    if (millis() - lastBeat > 500) beat = true;
+  }
+  if (beat) { lastBeat = millis(); if (nRipples < 6) ripples[nRipples++] = 0; }
+  pLevel = level > pLevel ? level : pLevel * 0.92f + level * 0.08f;   // fast up, slow down
+  for (int k = 0; k < nRipples;) {
+    ripples[k] += 18.0f * dt;                                        // 18 yd/s
+    if (ripples[k] > POOL_YD + 2) ripples[k] = ripples[--nRipples]; else k++;
+  }
+  float hueT = millis() * 0.03f;
+  for (int i = 0; i < numLanes && i < regLanes; i++) {
+    if (!leds[i]) continue;
+    const Lane &l = lanes[i];
+    StripGeo g = geo(i);
+    fill_solid(leds[i], regLeds[i], CRGB::Black);
+    for (int q = 0; q < g.n; q++) {
+      float y = ledYd(g, l.reverse, q);
+      if (y < 0 || y > POOL_YD) continue;
+      uint8_t v = y <= pLevel * POOL_YD ? 200 : 30;                  // music level fills the lane
+      CRGB c = CHSV((uint8_t)(y * 10 + hueT + i * 40), 255, v);
+      for (int k = 0; k < nRipples; k++) if (fabsf(y - ripples[k]) < 0.6f) c = CRGB(170, 170, 170);  // beat wave
+      setPx(i, q, c);
     }
   }
 }
@@ -344,16 +416,24 @@ String stateJson() {
   s += running ? "true" : "false";
   s += ",\"testing\":";
   s += millis() < testUntil ? "true" : "false";
+  s += ",\"party\":";
+  s += party ? "true" : "false";
+  s += ",\"mic\":";
+  s += micOn ? "true" : "false";
   s += ",\"device\":true}";
   return s;
 }
 
 // Start / pause / reset / wiring test, from the web page or Bluetooth.
 void doCommand(const String &c) {
-  if (c == "start") { if (!running) { msBase = millis(); running = true; } }
+  if (c == "start") { party = false; if (!running) { msBase = millis(); running = true; } }
   else if (c == "pause") { if (running) { tBase = clockNow(); running = false; } }
-  else if (c == "reset") { running = false; tBase = LEAD_IN; }
-  else if (c == "test") { testUntil = millis() + 15000; }
+  else if (c == "reset") { party = false; running = false; tBase = LEAD_IN; }
+  else if (c == "test") { party = false; testUntil = millis() + 15000; }
+  else if (c == "party") {
+    party = !party;
+    if (party) { if (running) { tBase = clockNow(); running = false; } micStart(); }
+  }
 }
 
 // ---------------- Bluetooth ----------------
@@ -505,6 +585,7 @@ void setupRoutes() {
   server.on("/api/pause", HTTP_POST, []() { doCommand("pause"); sendJson(stateJson(), 200); });
   server.on("/api/reset", HTTP_POST, []() { doCommand("reset"); sendJson(stateJson(), 200); });
   server.on("/api/test", HTTP_POST, []() { doCommand("test"); sendJson(stateJson(), 200); });
+  server.on("/api/party", HTTP_POST, []() { doCommand("party"); sendJson(stateJson(), 200); });
   // Captive portal: any other address goes to the control page.
   server.onNotFound([]() {
     server.sendHeader("Location", "http://192.168.4.1/", true);
@@ -613,8 +694,12 @@ void loop() {
 #endif
   if (millis() - lastFrame < 20) return;  // about 50 frames a second
   lastFrame = millis();
+  static uint32_t lastPartyMs = 0;
   if (millis() < testUntil) {
     drawTest();
+  } else if (party) {
+    partyFrame(lastPartyMs ? (millis() - lastPartyMs) / 1000.0f : 0.02f);
+    lastPartyMs = millis();
   } else {
     float t = clockNow();
     for (int i = 0; i < numLanes && i < regLanes; i++) drawLane(i, t);
