@@ -100,7 +100,7 @@ bool running = false;
 float tBase = LEAD_IN;
 uint32_t msBase = 0;
 uint32_t testUntil = 0;
-bool party = false;   // party mode: lights follow the music (Gledopto mic)
+uint8_t fun = 0;   // fun lights: 0 off, 1 party lights (on their own), 2 music lights (Gledopto mic)
 
 float clockNow() {
   return running ? tBase + (millis() - msBase) / 1000.0f : tBase;
@@ -233,7 +233,7 @@ void micStart() {
 float pLevel = 0, pPeak = 1, pFloor = 1e9, pAvg = 0;
 uint32_t lastBeat = 0;
 float ripples[6]; int nRipples = 0;   // beat waves running down the lane (yards)
-void partyFrame(float dt) {
+void musicFrame(float dt) {
   float level; bool beat = false;
   if (micOn) {
     float r = micRms;
@@ -266,6 +266,34 @@ void partyFrame(float dt) {
       uint8_t v = y <= pLevel * POOL_YD ? 200 : 30;                  // music level fills the lane
       CRGB c = CHSV((uint8_t)(y * 10 + hueT + i * 40), 255, v);
       for (int k = 0; k < nRipples; k++) if (fabsf(y - ripples[k]) < 0.6f) c = CRGB(170, 170, 170);  // beat wave
+      setPx(i, q, c);
+    }
+  }
+}
+
+// Party lights: three looks that change every 15 seconds, no mic needed.
+void partyLightsFrame() {
+  uint32_t ms = millis();
+  int look = (ms / 15000) % 3;
+  float t = ms / 1000.0f;
+  for (int i = 0; i < numLanes && i < regLanes; i++) {
+    if (!leds[i]) continue;
+    const Lane &l = lanes[i];
+    StripGeo g = geo(i);
+    fill_solid(leds[i], regLeds[i], CRGB::Black);
+    for (int q = 0; q < g.n; q++) {
+      float y = ledYd(g, l.reverse, q);
+      if (y < 0 || y > POOL_YD) continue;
+      CRGB c;
+      if (look == 0) {                       // rainbow wave rolling down the lane
+        c = CHSV((uint8_t)(y * 12 - t * 60 + i * 40), 255, 170);
+      } else if (look == 1) {                // team-color blocks chasing each other
+        int band = (int)floorf((y - t * 6) / 2.0f);
+        c = (band & 1) ? CRGB(150, 150, 150) : CRGB(0, 40, 170);
+      } else {                               // twinkling sparkles on a slow color fade
+        c = CHSV((uint8_t)(t * 20 + i * 40), 255, 35);
+        if (random8() < 6) c = CRGB(200, 200, 200);
+      }
       setPx(i, q, c);
     }
   }
@@ -416,8 +444,8 @@ String stateJson() {
   s += running ? "true" : "false";
   s += ",\"testing\":";
   s += millis() < testUntil ? "true" : "false";
-  s += ",\"party\":";
-  s += party ? "true" : "false";
+  s += ",\"fun\":";
+  s += String(fun);
   s += ",\"mic\":";
   s += micOn ? "true" : "false";
   s += ",\"device\":true}";
@@ -426,13 +454,15 @@ String stateJson() {
 
 // Start / pause / reset / wiring test, from the web page or Bluetooth.
 void doCommand(const String &c) {
-  if (c == "start") { party = false; if (!running) { msBase = millis(); running = true; } }
+  if (c == "start") { fun = 0; if (!running) { msBase = millis(); running = true; } }
   else if (c == "pause") { if (running) { tBase = clockNow(); running = false; } }
-  else if (c == "reset") { party = false; running = false; tBase = LEAD_IN; }
-  else if (c == "test") { party = false; testUntil = millis() + 15000; }
-  else if (c == "party") {
-    party = !party;
-    if (party) { if (running) { tBase = clockNow(); running = false; } micStart(); }
+  else if (c == "reset") { fun = 0; running = false; tBase = LEAD_IN; }
+  else if (c == "test") { fun = 0; testUntil = millis() + 15000; }
+  else if (c == "party" || c == "music") {
+    uint8_t want = c == "party" ? 1 : 2;
+    fun = fun == want ? 0 : want;               // same button again turns it off
+    if (fun) { if (running) { tBase = clockNow(); running = false; } testUntil = 0; }
+    if (fun == 2) micStart();
   }
 }
 
@@ -586,6 +616,7 @@ void setupRoutes() {
   server.on("/api/reset", HTTP_POST, []() { doCommand("reset"); sendJson(stateJson(), 200); });
   server.on("/api/test", HTTP_POST, []() { doCommand("test"); sendJson(stateJson(), 200); });
   server.on("/api/party", HTTP_POST, []() { doCommand("party"); sendJson(stateJson(), 200); });
+  server.on("/api/music", HTTP_POST, []() { doCommand("music"); sendJson(stateJson(), 200); });
   // Captive portal: any other address goes to the control page.
   server.onNotFound([]() {
     server.sendHeader("Location", "http://192.168.4.1/", true);
@@ -697,9 +728,11 @@ void loop() {
   static uint32_t lastPartyMs = 0;
   if (millis() < testUntil) {
     drawTest();
-  } else if (party) {
-    partyFrame(lastPartyMs ? (millis() - lastPartyMs) / 1000.0f : 0.02f);
+  } else if (fun == 2) {
+    musicFrame(lastPartyMs ? (millis() - lastPartyMs) / 1000.0f : 0.02f);
     lastPartyMs = millis();
+  } else if (fun == 1) {
+    partyLightsFrame();
   } else {
     float t = clockNow();
     for (int i = 0; i < numLanes && i < regLanes; i++) drawLane(i, t);
