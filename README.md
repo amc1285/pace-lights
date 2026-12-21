@@ -68,6 +68,18 @@ On a lane card, open **Pace by repeat** and tap **Broken 200 IM (4x50 on 1:00)**
 
 On a lane card, open **Underwaters**, set the distance (up to 15 yd), the speed in yards per second and the interval, and tap **Use underwaters**. Or type `10x25 @:30 uw 15 at 2.5` in the quick-set box. Each repeat, the light leaves the push-off wall at that speed, runs the underwater distance and goes dark at the breakout; the next swimmer goes on the spacing, and the next repeat leaves on the interval. Distance 25 alternates walls; Distance 50 pushes off the start wall every time. 15 yd at 2.5 yd/s = 6.00 s (same speed as a 20.00 50 free). **Turn off** (or any quick set with `hold`) goes back to normal pace.
 
+## Track mode (sprints and jumps)
+
+Lane 1's strip can be laid along a track or a jump runway. At the top of the page, set **Sport** to **Track**. Distances are in meters from the strip's start end (the end the athlete runs from). If the data cable is at the far end, check **strip cable at the finish end** under Light settings. The strip length comes from **LEDs per meter**, **LEDs per reel** and **Gap at joins** (five 5 m reels at 60/m with 14 in gaps = 26.4 m).
+
+Tap **Go**: a red block at the start end blinks the countdown (3 s by default), then a green flash means go. **Stop** goes back to the start.
+
+- **Block start**: distance and goal time from the blocks (for example 25 m in 3.90). The light speeds up like a sprinter (Quick, Normal or Gradual) and reaches the finish at the goal time; Even pace holds one speed. Reaction delays the light after the green flash.
+- **Flying start**: the athlete starts the run-in distance before the strip and runs it with no lights in the run-in time (the delay); the start of the strip glows while they come. The light then leaves the start of the strip and runs the lit distance in the lit time. **Lit pace = run-in pace** sets the lit time to the same speed.
+- **Jump approach** (triple or long jump): every foot strike lights where and when it should land, then the hop and step landings for a triple jump. Each athlete has their own step plan: enter approach length, steps (every foot contact, takeoff included: an 8-stride approach is 16 steps), speed at the board, and hop and step distances, then **Make step plan**. Edit any step from checkmarks, tape or video. **Board at** is where the board is along the strip; steps before the strip stay dark. During the countdown the strip shows each foot spot dimly.
+
+The simulator page has the same Track mode, for trying setups without the lights.
+
 ## Phone app and Bluetooth
 
 - **Android (and Chrome on a computer):** open **https://amc1285.github.io/pace-lights/app.html** in Chrome, tap the menu (⋮) → **Install app**. Open the app, tap **Connect by Bluetooth** and pick **MN-PaceLights**. The phone stays on its normal Wi-Fi or cell data. Bluetooth reaches about 30–50 ft.
@@ -123,3 +135,4 @@ Strip: WS2815 has four wires: +12V, GND, DI (data) and BI (backup data). At the 
 - The ESP32 keeps the clock. Phones only send settings and Start/Pause, so the lights stay on time if a phone locks or leaves.
 - Settings are saved on the ESP32 and come back after power off.
 - The pace math in `pace_logic.h` was checked against the control page on 1,719 sample times (`test/`), with 0 differences.
+- The track math was checked the same way on 1,951 sample times (`test/track_test.cpp` and `test/track_test.js`), with 0 differences.
