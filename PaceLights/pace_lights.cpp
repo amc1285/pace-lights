@@ -81,6 +81,9 @@ bool relayHigh = true;           // tested on a real GL-C-618WL: outputs powered
 uint8_t regBoard = 255;
 int maxLanes() { return board == BOARD_GLEDOPTO ? 4 : MAX_LANES; }
 String configJson;               // last saved config, served back to the page
+// Track mode: lane 1's strip lies along a track or runway (meters). See Track in pace_logic.h.
+bool trackOn = false;
+Track trk;
 
 // LED buffers are allocated at power-on for the lanes in use only, after Bluetooth
 // and Wi-Fi have started (Bluetooth needs a big block of free memory to start).
@@ -101,6 +104,9 @@ float tBase = LEAD_IN;
 uint32_t msBase = 0;
 uint32_t testUntil = 0;
 uint8_t fun = 0;   // fun lights: 0 off, 1 party lights (on their own), 2 music lights (Gledopto mic)
+
+// The clock starts at -0:05 for swimming, or at -countdown for track.
+float leadIn() { return trackOn ? -trk.countdown : LEAD_IN; }
 
 float clockNow() {
   return running ? tBase + (millis() - msBase) / 1000.0f : tBase;
@@ -178,6 +184,70 @@ void drawLane(int i, float t) {
   }
 }
 
+// ---------------- track drawing ----------------
+// Lane 1's strip measured in meters from its start end (the end the athlete runs from).
+// "Strip cable at far wall" means the data cable is at the finish end.
+StripGeo trackGeo() {
+  StripGeo g;
+  g.n = nLeds(0);
+  if (ledsPerM > 0) { g.pitch = 1.0f / ledsPerM; g.perReel = ledsPerReel; g.gap = gapIn * 0.0254f; }
+  else { g.pitch = 25.0f / (g.n - 1); g.perReel = 0; g.gap = 0; }   // no layout set: 25 m
+  g.far = false;
+  return g;
+}
+float trackLedM(const StripGeo &g, int q) { float u = geoU(g, q); return lanes[0].reverse ? geoLen(g) - u : u; }
+
+// Light from a to b meters. fade: brightest at the lead end.
+void litM(float a, float b, CRGB color, float lead, bool fade) {
+  if (b < a) { float tmp = a; a = b; b = tmp; }
+  StripGeo g = trackGeo();
+  float L = geoLen(g);
+  if (a < 0) a = 0;
+  if (b > L) b = L;
+  if (b < a) return;
+  float ua = lanes[0].reverse ? L - b : a, ub = lanes[0].reverse ? L - a : b;
+  int qa = max(0, (int)floorf(qApprox(g, ua)) - 1);
+  int qb = min((int)g.n - 1, (int)ceilf(qApprox(g, ub)) + 1);
+  float span = b - a > 0.01f ? b - a : 0.01f;
+  for (int q = qa; q <= qb; q++) {
+    float x = trackLedM(g, q);
+    if (x < a - 0.001f || x > b + 0.001f) continue;
+    float alpha = fade ? 0.35f + 0.65f * (1.0f - fabsf(lead - x) / span) : 1.0f;
+    CRGB c = color;
+    c.nscale8_video((uint8_t)(constrain(alpha, 0.0f, 1.0f) * 255));
+    setPx(0, q, c);
+  }
+}
+
+const CRGB TR_RUN(0x2b, 0xff, 0x5f), TR_STEP(0x38, 0xe8, 0xff), TR_BOARD(0xff, 0xff, 0xff), TR_LAND(0xff, 0x8a, 0x2b);
+
+void drawTrack(float t) {
+  for (int i = 0; i < regLanes; i++) if (leds[i]) fill_solid(leds[i], regLeds[i], CRGB::Black);
+  if (!leds[0]) return;
+  // Countdown: a red block at the start end blinks once a second, then a green "go" flash.
+  if (t < 0 && t >= -trk.countdown && fmodf(-t, 1.0f) > 0.5f) litM(0, 1, CRGB(255, 0, 0), 0, false);
+  if (t >= 0 && t < 0.3f) litM(0, 2, CRGB(0, 255, 0), 0, false);
+  if (trk.mode == TR_JUMP) {
+    bool live = t <= trackEnd(trk);
+    if (live) litM(trk.jBoard - 0.05f, trk.jBoard + 0.05f, CRGB(40, 40, 40), 0, false);   // dim board line
+    for (int m = 0; m < trk.nMarks; m++) {
+      float x = trk.jBoard + trk.markX[m];
+      CRGB c = trk.markX[m] < -0.01f ? TR_STEP : trk.markX[m] > 0.01f ? TR_LAND : TR_BOARD;
+      float tm = trk.markT[m];
+      if (t >= tm - trk.jLead && t < tm + 0.08f) litM(x - 0.25f, x + 0.25f, c, x, false);
+      else if (t < 0 && live) { CRGB d = c; d.nscale8_video(30); litM(x - 0.1f, x + 0.1f, d, x, false); }  // where each foot goes
+    }
+    return;
+  }
+  TrackState s = trackState(trk, t);
+  if (s.phase == SWIM) litM(s.x - trk.lightLen, s.x, TR_RUN, s.x, true);
+  else if (trk.mode == TR_FLY && s.phase == READY && t >= 0.3f) {
+    // run-in: the strip start glows so the athlete knows where the light will pick them up
+    uint8_t v = 60 + (uint8_t)(50 * (1 + sinf(t * 6.0f)));
+    litM(0, 1, CRGB(v, v, v), 0, false);
+  }
+}
+
 // Wiring test: the whole strand lights up, a different color each yard.
 // Five colors repeat (red, orange, yellow, green, blue), so a red yard starts
 // at 0, 5, 10, 15 and 20 yd: yard 1 is red at the start wall and the last yard
@@ -187,6 +257,14 @@ void drawLane(int i, float t) {
 // more than the 7.5 A fuse.
 const CRGB YARD_COLORS[5] = {CRGB(110, 0, 0), CRGB(110, 40, 0), CRGB(85, 75, 0), CRGB(0, 110, 0), CRGB(0, 0, 110)};
 void drawTest() {
+  if (trackOn) {   // track: a different color each meter, red at 0, 5, 10, 15, 20 and 25 m
+    StripGeo g = trackGeo();
+    for (int q = 0; q < g.n; q++) {
+      int m = (int)floorf(trackLedM(g, q));
+      setPx(0, q, YARD_COLORS[(m < 0 ? 0 : m) % 5]);
+    }
+    return;
+  }
   for (int i = 0; i < numLanes; i++) {
     const Lane &l = lanes[i];
     StripGeo g = geo(i);
@@ -399,6 +477,43 @@ bool applyConfig(const String &json, String &err) {
       l.mode = l.uwYd > 0 ? MODE_UW : l.nRepHolds ? MODE_REPEAT : anySplits ? MODE_RACE : MODE_PACE;
     }
   }
+  // Track mode
+  {
+    const char *sp = doc["sport"] | "swim";
+    bool wasTrack = trackOn;
+    trackOn = strcmp(sp, "track") == 0;
+    JsonObject tr = doc["track"];
+    memset(&trk, 0, sizeof(Track));
+    const char *tm = tr["mode"] | "blocks";
+    trk.mode = !strcmp(tm, "fly") ? TR_FLY : !strcmp(tm, "jump") ? TR_JUMP : TR_BLOCKS;
+    trk.countdown = constrain(numOr(tr["countdown"], 3), 1.0f, 10.0f);
+    trk.lightLen = constrain(numOr(tr["lightLen"], 2), 0.3f, 10.0f);
+    JsonObject b = tr["blocks"];
+    trk.bDist = constrain(numOr(b["dist"], 25), 1.0f, 200.0f);
+    trk.bTime = constrain(numOr(b["time"], 3.9f), 0.5f, 60.0f);
+    trk.bTau = constrain(numOr(b["tau"], 1.2f), 0.0f, 3.0f);
+    trk.bReact = constrain(numOr(b["react"], 0), 0.0f, 1.0f);
+    JsonObject f = tr["fly"];
+    trk.fRunIn = constrain(numOr(f["runIn"], 20), 0.0f, 400.0f);
+    trk.fDelay = constrain(numOr(f["delay"], 3), 0.0f, 120.0f);
+    trk.fDist = constrain(numOr(f["dist"], 25), 1.0f, 200.0f);
+    trk.fTime = constrain(numOr(f["time"], 2.8f), 0.5f, 60.0f);
+    JsonObject j = tr["jump"];
+    trk.jBoard = constrain(numOr(j["board"], 18), 0.0f, 200.0f);
+    trk.jLead = constrain(numOr(j["lead"], 0.25f), 0.0f, 1.0f);
+    // Only the athlete picked to run is kept on the controller.
+    JsonArray ath = j["athletes"].as<JsonArray>();
+    int ai = (int)numOr(j["athlete"], 0);
+    if (!ath.isNull() && ai >= 0 && ai < (int)ath.size()) {
+      int n = 0;
+      for (JsonVariant v : ath[ai]["marks"].as<JsonArray>()) {
+        if (n >= MAX_JUMP_MARKS) break;
+        trk.markX[n] = v[0] | 0.0f; trk.markT[n] = v[1] | 0.0f; n++;
+      }
+      trk.nMarks = n;
+    }
+    if (trackOn != wasTrack && !running) tBase = leadIn();
+  }
   FastLED.setBrightness(brightness);
   if (cfgLock) xSemaphoreTake(cfgLock, portMAX_DELAY);
   configJson = json;
@@ -448,15 +563,25 @@ String stateJson() {
   s += String(fun);
   s += ",\"mic\":";
   s += micOn ? "true" : "false";
+  s += ",\"track\":";
+  s += trackOn ? "true" : "false";
   s += ",\"device\":true}";
   return s;
 }
 
 // Start / pause / reset / wiring test, from the web page or Bluetooth.
 void doCommand(const String &c) {
+  // Track: Go always starts a fresh countdown; Stop (pause) goes back to the start.
+  if (trackOn && (c == "start" || c == "pause" || c == "reset")) {
+    fun = 0;
+    tBase = leadIn();
+    running = c == "start";
+    msBase = millis();
+    return;
+  }
   if (c == "start") { fun = 0; if (!running) { msBase = millis(); running = true; } }
   else if (c == "pause") { if (running) { tBase = clockNow(); running = false; } }
-  else if (c == "reset") { fun = 0; running = false; tBase = LEAD_IN; }
+  else if (c == "reset") { fun = 0; running = false; tBase = leadIn(); }
   else if (c == "test") { fun = 0; testUntil = millis() + 15000; }
   else if (c == "party" || c == "music") {
     uint8_t want = c == "party" ? 1 : 2;
@@ -653,6 +778,7 @@ void setup() {
   cfgLock = xSemaphoreCreateMutex();
   LittleFS.begin(true);  // formats on first boot
   loadConfig();
+  tBase = leadIn();
 #ifdef WOKWI_DEMO
   { String err; applyConfig(DEMO_CONFIG, err); }
 #endif
@@ -733,6 +859,10 @@ void loop() {
     lastPartyMs = millis();
   } else if (fun == 1) {
     partyLightsFrame();
+  } else if (trackOn) {
+    float t = clockNow();
+    if (running && t > trackEnd(trk) + 1.5f) { tBase = t; running = false; }   // run over: stop the clock
+    drawTrack(t);
   } else {
     float t = clockNow();
     for (int i = 0; i < numLanes && i < regLanes; i++) drawLane(i, t);

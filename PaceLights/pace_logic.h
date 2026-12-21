@@ -193,3 +193,71 @@ inline float qApprox(const StripGeo &g, float u) {
   }
   return u / g.pitch;
 }
+
+// ---------------- track ----------------
+// Track mode lays lane 1's strip along a track or runway. Distances are meters
+// from the strip's start end (the end the athlete runs from). The clock counts
+// down from -countdown; 0 is "go".
+enum TrackMode : uint8_t { TR_BLOCKS = 0, TR_FLY = 1, TR_JUMP = 2 };
+#define MAX_JUMP_MARKS 40
+
+struct Track {
+  uint8_t mode;
+  float countdown;   // seconds of countdown before go
+  float lightLen;    // meters
+  // Block start: bDist meters in bTime seconds from blocks, speeding up like a
+  // sprinter (bTau seconds; 0 = even pace). The light leaves bReact s after go.
+  float bDist, bTime, bTau, bReact;
+  // Flying start: the athlete runs fRunIn meters (no lights) in fDelay seconds,
+  // then the light leaves the strip start and runs fDist meters in fTime seconds.
+  float fRunIn, fDelay, fDist, fTime;
+  // Jump approach: one athlete's foot strikes. markX = meters from the board
+  // (negative = before it, 0 = takeoff, positive = hop / step landings),
+  // markT = seconds after go. Each mark lights jLead s before the foot lands.
+  float jBoard;      // meters from the strip start to the board
+  float jLead;
+  uint8_t nMarks;
+  float markX[MAX_JUMP_MARKS];
+  float markT[MAX_JUMP_MARKS];
+};
+
+// Meters covered tt seconds into a run of D meters in T seconds. tau > 0 speeds
+// up like a sprinter out of the blocks (d = v(t - tau(1 - e^-t/tau))); tau 0 = even pace.
+inline float sprintX(float tt, float D, float T, float tau) {
+  if (tt <= 0) return 0;
+  if (tt >= T) return D;
+  if (tau < 0.05f) return D * tt / T;
+  float v = D / (T - tau * (1.0f - expf(-T / tau)));
+  return v * (tt - tau * (1.0f - expf(-tt / tau)));
+}
+
+struct TrackState { Phase phase; float x; };
+
+// Where the moving light's front is, in meters from the strip start.
+// READY: before the light leaves (x = 0). SWIM: moving. DONE: finished.
+inline TrackState trackState(const Track &k, float t) {
+  TrackState s{READY, 0};
+  if (k.mode == TR_BLOCKS) {
+    float tt = t - k.bReact;
+    if (tt < 0) return s;
+    if (tt >= k.bTime) { s.phase = DONE; s.x = k.bDist; return s; }
+    s.phase = SWIM; s.x = sprintX(tt, k.bDist, k.bTime, k.bTau);
+  } else if (k.mode == TR_FLY) {
+    float tt = t - k.fDelay;
+    if (tt < 0) return s;
+    if (tt >= k.fTime) { s.phase = DONE; s.x = k.fDist; return s; }
+    s.phase = SWIM; s.x = k.fDist * tt / k.fTime;
+  } else {
+    if (t < 0) return s;
+    float last = k.nMarks ? k.markT[k.nMarks - 1] : 0;
+    s.phase = t > last + 0.3f ? DONE : SWIM;
+  }
+  return s;
+}
+
+// Seconds after go when the run is over.
+inline float trackEnd(const Track &k) {
+  if (k.mode == TR_BLOCKS) return k.bReact + k.bTime;
+  if (k.mode == TR_FLY) return k.fDelay + k.fTime;
+  return (k.nMarks ? k.markT[k.nMarks - 1] : 0) + 0.3f;
+}
