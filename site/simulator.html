@@ -282,7 +282,11 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
   // strip's start end; the clock counts down from -countdown and 0 is "go".
   const ACCEL = { quick: [0.9, "Quick (explosive)"], normal: [1.2, "Normal"], gradual: [1.5, "Gradual"], even: [0, "Even pace"] };
   const r2 = (v) => Math.round(v * 100) / 100;
-  const newAthlete = (n) => ({ name: "Athlete " + n, event: "tj", approach: 30, n: 14, speed: 8, hop: 4.5, step: 3.5, marks: [] });
+  // An athlete's plan: steps[i] = [length m, time s] for each foot contact up to the takeoff
+  // on the board (step 1 is measured from the start mark and first movement), then for a
+  // triple jump hop = [length, time] and ph2 = [length, time] for the step phase.
+  // approach and speed are only for "Suggest a starting plan". marks is what the lights run.
+  const newAthlete = (n) => { const a = { name: "Athlete " + n, event: "tj", n: 14, approach: 30, speed: 8, steps: [], hop: [4.5, 0], ph2: [3.5, 0], marks: [] }; suggestPlan(a); return a; };
   const defaultTrack = () => ({ mode: "blocks", countdown: 3, lightLen: 2,
     blocks: { dist: 25, time: 3.9, accel: "normal", tau: 1.2, react: 0 },
     fly: { runIn: 20, delay: 3, dist: 25, time: 2.8 },
@@ -292,7 +296,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
   // The run speeds up gradually (like a sprint start, but slower) to the speed at the board;
   // steps get longer through the run, with a longer second-to-last and shorter last step.
   function makeMarks(a) {
-    const A = +a.approach, N = Math.round(+a.n), vB = +a.speed, tau = 1.8;
+    const A = +a.approach, N = Math.round(+a.n), vB = +a.speed, tau = 1.8, hop = a.hop[0], ph2 = a.ph2[0];
     if (!(A > 0 && N >= 2 && N <= 30 && vB > 0)) return [];
     const g = (T) => { const e = 1 - Math.exp(-T / tau); return vB * (T - tau * e) / e; };
     let lo = 0.3, hi = 40;
@@ -310,19 +314,60 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       out.push([r2(x - A), r2((p + q) / 2)]);
     }
     out[N - 1] = [0, r2(T)];
-    if (a.event === "tj" && a.hop > 0 && a.step > 0) {
-      const tH = T + a.hop / (0.9 * vB);          // the athlete slows a little in each phase
-      out.push([r2(+a.hop), r2(tH)]);
-      out.push([r2(+a.hop + +a.step), r2(tH + 0.12 + a.step / (0.8 * vB))]);
+    if (hop > 0 && ph2 > 0) {
+      const tH = T + hop / (0.9 * vB);          // the athlete slows a little in each phase
+      out.push([r2(hop), r2(tH)]);
+      out.push([r2(hop + ph2), r2(tH + 0.12 + ph2 / (0.8 * vB))]);
     }
     return out;
+  }
+  // Fill the step table from approach length, number of steps and speed at the board.
+  function suggestPlan(a) {
+    const mk = makeMarks(a), N = Math.round(a.n);
+    if (mk.length < N) return;
+    let px = -a.approach, pt = 0;
+    a.steps = mk.slice(0, N).map(([x, t]) => { const v = [r2(x - px), r2(t - pt)]; px = x; pt = t; return v; });
+    if (mk.length >= N + 2) { a.hop = [mk[N][0], r2(mk[N][1] - mk[N - 1][1])]; a.ph2 = [r2(mk[N + 1][0] - mk[N][0]), r2(mk[N + 1][1] - mk[N][1])]; }
+    buildMarks(a);
+  }
+  // The lights' marks from the step table: [meters from the board, seconds after go].
+  function buildMarks(a) {
+    const tot = a.steps.reduce((x, st) => x + st[0], 0);
+    let x = -tot, t = 0;
+    a.marks = a.steps.map(([len, dt]) => { x += len; t += dt; return [r2(x), r2(t)]; });
+    if (a.marks.length) a.marks[a.marks.length - 1][0] = 0;
+    if (a.event === "tj" && a.hop[0] > 0 && a.ph2[0] > 0) {
+      a.marks.push([r2(a.hop[0]), r2(t + a.hop[1])]);
+      a.marks.push([r2(a.hop[0] + a.ph2[0]), r2(t + a.hop[1] + a.ph2[1])]);
+    }
+  }
+  const approachOf = (a) => a.steps.reduce((x, st) => x + st[0], 0);
+  // Older saved athletes (marks only, hop/step as numbers) get a step table.
+  function fixAthlete(a) {
+    if (typeof a.hop === "number") a.hop = [a.hop, 0];
+    if (!Array.isArray(a.hop)) a.hop = [4.5, 0];
+    if (!Array.isArray(a.ph2)) a.ph2 = [typeof a.step === "number" ? a.step : 3.5, 0];
+    delete a.step;
+    if (!(a.n >= 2)) a.n = 14;
+    if (!(a.approach > 0)) a.approach = 30;
+    if (!(a.speed > 0)) a.speed = 8;
+    if (!Array.isArray(a.steps) || !a.steps.length) suggestPlan(a);
+    a.n = a.steps.length;
+    buildMarks(a);
+  }
+  // Change the number of steps: steps are added or removed at the start of the run,
+  // so the last steps into the board stay as they are.
+  function setStepCount(a, n) {
+    while (a.steps.length < n) a.steps.unshift([...(a.steps[0] || [2, 0.3])]);
+    while (a.steps.length > n) a.steps.shift();
+    a.n = n; buildMarks(a);
   }
   const fixTrack = () => {
     const d = defaultTrack(), k = state.track && typeof state.track === "object" ? state.track : {};
     state.track = { ...d, ...k, blocks: { ...d.blocks, ...(k.blocks || {}) }, fly: { ...d.fly, ...(k.fly || {}) }, jump: { ...d.jump, ...(k.jump || {}) } };
     const j = state.track.jump;
-    if (!Array.isArray(j.athletes) || !j.athletes.length) { j.athletes = [newAthlete(1)]; j.athletes[0].marks = makeMarks(j.athletes[0]); }
-    j.athletes.forEach((a) => { if (!Array.isArray(a.marks)) a.marks = []; });
+    if (!Array.isArray(j.athletes) || !j.athletes.length) j.athletes = [newAthlete(1)];
+    j.athletes.forEach(fixAthlete);
     if (!(j.athlete >= 0 && j.athlete < j.athletes.length)) j.athlete = 0;
     if (!ACCEL[state.track.blocks.accel]) state.track.blocks.accel = "normal";
     state.track.blocks.tau = ACCEL[state.track.blocks.accel][0];
@@ -937,11 +982,12 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     if (k.mode === "fly") { const f = k.fly; return tm < f.delay ? -f.runIn + f.runIn * tm / Math.max(0.01, f.delay) : Math.min(f.dist, f.dist * (tm - f.delay) / f.time); }
     const mk = curMarks(), a = curAthlete();
     if (!mk.length || !a) return null;
-    let px = -a.approach, pt = 0;
+    let px = -approachOf(a), pt = 0;
     for (const [x, tt] of mk) { if (tm <= tt) return k.jump.board + px + (x - px) * (tm - pt) / Math.max(0.01, tt - pt); px = x; pt = tt; }
     return k.jump.board + px;
   }
 
+  let suggestOpen = false;   // keeps "Suggest a starting plan" open while it's being used
   function renderTrack() {
     const el = $("trackCard"), k = state.track, m = k.mode, L = stripM();
     let body = "";
@@ -959,15 +1005,17 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         <span class="meta">Start the athlete the run-in distance before the strip. Run-in time is the delay: after the green flash, the start of the strip glows until the light leaves.</span></div>`;
     } else {
       const j = k.jump, a = curAthlete();
-      const rows = a.marks.map(([x, tt], q) => {
-        const kind = x < -0.01 ? "step" : x > 0.01 ? "land" : "board";
-        const sx = j.board + x, on = sx >= 0 && sx <= L;
-        const what = kind === "step" ? `Step ${q + 1}` : kind === "board" ? "Takeoff (board)" : (q === a.marks.length - 1 && a.marks.length >= 2 && a.marks[q - 1][0] > 0.01 ? "Step landing" : "Hop landing");
-        const mv = kind === "step" ? f2(-x) : kind === "land" ? f2(x) : "0.00";
-        return `<tr class="${on ? "" : "off"}"><td>${what}${on ? "" : " (off strip)"}</td>
-          <td><input type="text" inputmode="decimal" id="tm-x${q}" value="${mv}"${kind === "board" ? " disabled" : ""} aria-label="${what} meters"> ${kind === "land" ? "past" : "to board"}</td>
-          <td><input type="text" inputmode="decimal" id="tm-t${q}" value="${f2(tt)}" aria-label="${what} time"></td></tr>`;
-      }).join("");
+      const mk = a.marks, nS = a.steps.length;
+      const row = (id, what, len, dt, q) => {
+        const x = mk[q] ? mk[q][0] : 0, sx = j.board + x, on = sx >= 0 && sx <= L;
+        return `<tr class="${on ? "" : "off"}"><td>${what}</td>
+          <td><input type="text" inputmode="decimal" id="${id}-l" value="${f2(len)}" aria-label="${what} length in meters"></td>
+          <td><input type="text" inputmode="decimal" id="${id}-t" value="${f2(dt)}" aria-label="${what} time in seconds"></td>
+          <td>${x < -0.005 ? f2(-x) + " to board" : x > 0.005 ? f2(x) + " past" : "board"}${on ? "" : " (off strip)"}</td>
+          <td>${mk[q] ? f2(mk[q][1]) : ""}</td></tr>`;
+      };
+      let rows = a.steps.map(([len, dt], q) => row("ts" + q, q === nS - 1 ? `${q + 1}: takeoff` : String(q + 1), len, dt, q)).join("");
+      if (a.event === "tj") rows += row("th", "Hop", a.hop[0], a.hop[1], nS) + row("tp", "Step", a.ph2[0], a.ph2[1], nS + 1);
       body = `<div class="race-row">${fld("tj-board", "Board at (m along strip)", j.board, 90)}${fld("tj-lead", "Light each step early (s)", j.lead, 80)}</div>
         <div class="race-row">
           <label class="field"><span class="lbl">Athlete</span><select id="tj-ath">${j.athletes.map((x, q) => `<option value="${q}"${q === j.athlete ? " selected" : ""}>${x.name.replace(/</g, "&lt;")}</option>`).join("")}</select></label>
@@ -977,12 +1025,16 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         </div>
         <div class="race-row">
           <label class="field"><span class="lbl">Event</span><select id="tj-event"><option value="tj"${a.event === "tj" ? " selected" : ""}>Triple jump</option><option value="lj"${a.event === "lj" ? " selected" : ""}>Long jump</option></select></label>
-          ${fld("tj-app", "Approach (m)", a.approach, 70)}${fld("tj-n", "Steps", a.n, 60, ' title="Every foot contact, takeoff included (an 8-stride approach is 16 steps)"')}${fld("tj-v", "Speed at board (m/s)", a.speed, 70)}
-          ${a.event === "tj" ? fld("tj-hop", "Hop (m)", a.hop, 60) + fld("tj-step", "Step (m)", a.step, 60) : ""}
-          <button class="btn small primary" id="tj-make">Make step plan</button>
+          ${fld("tj-n", "Number of steps", a.n, 70, ' title="Every foot contact, takeoff included (an 8-stride approach is 16 steps)"')}
+          <div class="field"><span class="lbl">Approach</span><b style="padding:6px 0">${f2(approachOf(a))} m in ${sTime(mk[nS - 1] ? mk[nS - 1][1] : 0)}</b></div>
         </div>
-        <p class="meta">Steps = every foot contact, takeoff included (an 8-stride approach is 16 steps). Make step plan fills the table from these numbers; then edit any step from a checkmark, tape or video. Times count from the athlete's first movement on the green flash.</p>
-        <div class="marks-wrap"><table class="marks"><thead><tr><th>Mark</th><th>Meters</th><th>Time (s)</th></tr></thead><tbody>${rows || '<tr><td colspan="3">No step plan yet: tap Make step plan.</td></tr>'}</tbody></table></div>`;
+        <p class="meta">Steps = every foot contact, takeoff included (an 8-stride approach is 16 steps). For each step, enter its <b>length</b> (m, from the previous foot contact; step 1 from the start mark) and its <b>time</b> (s, from the previous foot contact; step 1 from first movement on the green flash). The last step is the takeoff on the board.${a.event === "tj" ? " Hop and Step: the length and air time of each phase." : ""} Changing the number of steps adds or removes steps at the start of the run.</p>
+        <div class="marks-wrap"><table class="marks"><thead><tr><th>Step</th><th>Length (m)</th><th>Time (s)</th><th>Lands at</th><th>At (s)</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <details class="swimmers" id="tj-sug"${suggestOpen ? " open" : ""}><summary>Suggest a starting plan</summary>
+          <div class="race-row" style="margin-top:8px">${fld("tj-app", "Approach (m)", a.approach, 70)}${fld("tj-v", "Speed at board (m/s)", a.speed, 70)}
+          <button class="btn small" id="tj-make">Fill the table</button></div>
+          <p class="meta">Fills every step's length and time from the approach length, the number of steps and the speed at the board (steps get longer as the athlete speeds up). Replaces what's in the table.</p>
+        </details>`;
     }
     el.innerHTML = `
       <h2 style="margin:0;font-size:1.05rem">Track: lane 1 strip, ${f2(L)} m</h2>
@@ -1013,16 +1065,19 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       onNum("tj-board", (v) => (j.board = v), 0, 200); onNum("tj-lead", (v) => (j.lead = v), 0, 1);
       $("tj-ath").addEventListener("change", (e) => { j.athlete = +e.target.value; done(); });
       $("tj-name").addEventListener("change", (e) => { a.name = e.target.value.trim() || a.name; done(); });
-      $("tj-new").addEventListener("click", () => { if (j.athletes.length >= 30) return; const n = newAthlete(j.athletes.length + 1); n.marks = makeMarks(n); j.athletes.push(n); j.athlete = j.athletes.length - 1; done(); });
+      $("tj-new").addEventListener("click", () => { if (j.athletes.length >= 30) return; j.athletes.push(newAthlete(j.athletes.length + 1)); j.athlete = j.athletes.length - 1; done(); });
       $("tj-del").addEventListener("click", () => { if (j.athletes.length < 2 || !confirm(`Delete ${a.name}?`)) return; j.athletes.splice(j.athlete, 1); j.athlete = Math.min(j.athlete, j.athletes.length - 1); done(); });
-      $("tj-event").addEventListener("change", (e) => { a.event = e.target.value; done(); });
-      onNum("tj-app", (v) => (a.approach = v), 5, 60); onNum("tj-n", (v) => (a.n = Math.round(v)), 2, 30); onNum("tj-v", (v) => (a.speed = v), 2, 12);
-      onNum("tj-hop", (v) => (a.hop = v), 0.5, 10); onNum("tj-step", (v) => (a.step = v), 0.5, 10);
-      $("tj-make").addEventListener("click", () => { if (a.marks.length && !confirm("Replace this athlete's step plan with a new one from these numbers?")) return; a.marks = makeMarks(a); done(); });
-      a.marks.forEach(([x], q) => {
-        $("tm-x" + q).addEventListener("change", (e) => { const v = num(e.target.value); if (v >= 0 && v <= 60) a.marks[q][0] = r2(x < 0 ? -v : v); done(); });
-        $("tm-t" + q).addEventListener("change", (e) => { const v = num(e.target.value); if (v >= 0 && v <= 30) { a.marks[q][1] = r2(v); a.marks.sort((p, r) => p[1] - r[1]); } done(); });
-      });
+      $("tj-event").addEventListener("change", (e) => { a.event = e.target.value; buildMarks(a); done(); });
+      onNum("tj-n", (v) => setStepCount(a, Math.round(v)), 2, 30);
+      onNum("tj-app", (v) => (a.approach = v), 5, 60); onNum("tj-v", (v) => (a.speed = v), 2, 12);
+      $("tj-make").addEventListener("click", () => { suggestPlan(a); done(); });
+      $("tj-sug").addEventListener("toggle", (e) => { suggestOpen = e.target.open; });
+      const cell = (id, arr) => {
+        onNum(id + "-l", (v) => { arr[0] = r2(v); buildMarks(a); }, 0, 12);
+        onNum(id + "-t", (v) => { arr[1] = r2(v); buildMarks(a); }, 0, 5);
+      };
+      a.steps.forEach((st, q) => cell("ts" + q, st));
+      if (a.event === "tj") { cell("th", a.hop); cell("tp", a.ph2); }
     }
     trackMeta();
   }
@@ -1045,7 +1100,10 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       const brd = mk.findIndex(([x]) => Math.abs(x) <= 0.01);
       const onStrip = mk.filter(([x]) => j.board + x >= 0 && j.board + x <= L).length;
       const lastStep = brd >= 1 ? mk[brd][0] - mk[brd - 1][0] : NaN;
-      ro.innerHTML = box("Approach time", brd >= 0 ? sTime(mk[brd][1]) : "–") + box("Marks on strip", `${onStrip} of ${mk.length}`) + box("Last step", isFinite(lastStep) ? f2(lastStep) + " m" : "–") + box("Board speed", f2(a.speed) + " m/s");
+      ro.innerHTML = box("Approach time", brd >= 0 ? sTime(mk[brd][1]) : "–") + box("Marks on strip", `${onStrip} of ${mk.length}`) + box("Last step", isFinite(lastStep) ? f2(lastStep) + " m" : "–") + box("Last step speed", a.steps.length && a.steps[a.steps.length - 1][1] > 0 ? f2(a.steps[a.steps.length - 1][0] / a.steps[a.steps.length - 1][1]) + " m/s" : "–");
+      const zero = a.steps.findIndex(([len, dt]) => !(len > 0) || !(dt > 0));
+      if (zero >= 0) problems.push(`Step ${zero + 1} needs a length and a time above 0.`);
+      if (a.event === "tj" && !(a.hop[0] > 0 && a.hop[1] > 0 && a.ph2[0] > 0 && a.ph2[1] > 0)) problems.push("Enter a length and time for the hop and the step.");
       if (!mk.length) problems.push("No step plan yet: tap Make step plan.");
       else if (brd < 0) problems.push("The plan has no takeoff mark at the board (0 m).");
       if (j.board > L) problems.push(`The board (${j.board} m) is past the end of the ${f2(L)} m strip.`);
@@ -1092,7 +1150,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     const k = state.track, L = stripM(), g = tgeo();
     let xMin = 0, xMax = L;
     if (k.mode === "fly") xMin = -Math.min(k.fly.runIn, 60);
-    if (k.mode === "jump") { const a = curAthlete(); xMin = Math.min(0, k.jump.board - a.approach); xMax = Math.max(L, ...curMarks().map(([x]) => k.jump.board + x + 0.5)); }
+    if (k.mode === "jump") { const a = curAthlete(); xMin = Math.min(0, k.jump.board - approachOf(a)); xMax = Math.max(L, ...curMarks().map(([x]) => k.jump.board + x + 0.5)); }
     const pad = 16, sc = (W - pad * 2) / Math.max(1, xMax - xMin), X = (x) => pad + (x - xMin) * sc;
     const dark = matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "light";
     ctx.clearRect(0, 0, W, H);
