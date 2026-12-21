@@ -127,6 +127,13 @@ details.swimmers summary { cursor: pointer; font-weight: 600; font-size: .9rem; 
 .warn { color: var(--warn); font-size: .82rem; }
 footer { color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); padding-top: 14px; }
 footer p { margin: 0 0 6px; max-width: 78ch; }
+body.track .swim-only, body:not(.track) .track-only { display: none !important; }
+.marks { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.marks th { text-align: left; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding: 2px 4px; }
+.marks td { padding: 2px 4px; border-top: 1px solid var(--line); }
+.marks input { width: 76px; font-family: var(--font-mono); }
+.marks tr.off td { color: var(--muted); }
+.marks-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 @media (max-width: 460px) { .clock { font-size: 2.5rem; } .readout { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
@@ -136,31 +143,36 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   <header>
     <div>
       <h1>Pace Lights Simulator</h1>
-      <p class="sub"><span class="conn" id="conn">Connecting…</span><button class="btn small" id="bleBtn" hidden>Connect by Bluetooth</button>  Changes save to the lights as you make them. The pool view below mirrors what the lights in the water are showing.</p>
+      <p class="sub"><span class="conn" id="conn">Connecting…</span><button class="btn small" id="bleBtn" hidden>Connect by Bluetooth</button>  Changes save to the lights as you make them. <span class="swim-only">The pool view below mirrors what the lights in the water are showing.</span><span class="track-only">The track view below mirrors what the lights are showing.</span></p>
     </div>
     <div class="clock"><small>Pace clock</small><span id="clock">-0:05</span></div>
   </header>
 
   <div class="bar">
-    <div class="field"><span class="lbl">Pool</span><span style="font-weight:600;padding:6px 0">25 yards</span></div>
-    <label class="field"><span class="lbl">Lanes</span><select id="laneCount"></select></label>
+    <label class="field"><span class="lbl">Sport</span><select id="sport"><option value="swim">Swim</option><option value="track">Track</option></select></label>
+    <div class="field swim-only"><span class="lbl">Pool</span><span style="font-weight:600;padding:6px 0">25 yards</span></div>
+    <label class="field swim-only"><span class="lbl">Lanes</span><select id="laneCount"></select></label>
     <label class="field"><span class="lbl">Brightness</span><input type="range" id="bright" min="5" max="255" step="5" style="width:130px"></label>
-    <label class="field"><span class="lbl">Light length (yd)</span><input type="text" class="mono" id="lightLen" inputmode="decimal" style="width:70px"></label>
+    <label class="field swim-only"><span class="lbl">Light length (yd)</span><input type="text" class="mono" id="lightLen" inputmode="decimal" style="width:70px"></label>
     <div class="btns">
       <button class="btn" id="reset">Reset</button>
       <button class="btn primary" id="play">Start</button>
     </div>
   </div>
 
-  <div class="pool"><canvas id="cv" aria-label="Top-down view of the pool with LED pace lights in each lane"></canvas></div>
+  <div class="pool"><canvas id="cv" aria-label="Top-down view of the pool or track with the LED pace lights"></canvas></div>
   <div class="legend">
-    <span>Left edge = start wall</span>
-    <span>Each light = one swimmer's target position</span>
-    <span>Blinking block = that swimmer goes in 5 seconds or less</span>
+    <span class="swim-only">Left edge = start wall</span>
+    <span class="swim-only">Each light = one swimmer's target position</span>
+    <span class="swim-only">Blinking block = that swimmer goes in 5 seconds or less</span>
+    <span class="track-only">Left = start end of the strip</span>
+    <span class="track-only">White triangle = where the athlete should be</span>
+    <span class="track-only">Red blinks = countdown, green flash = go</span>
     <span id="ledInfo"></span>
   </div>
 
-  <div class="lanes" id="lanes"></div>
+  <div class="lanes swim-only" id="lanes"></div>
+  <div class="card track-only" id="trackCard"></div>
 
   <details class="card settings" id="settings">
     <summary>Light settings and wiring test</summary>
@@ -175,15 +187,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
       <label class="field"><span class="lbl">Gap at joins (in)</span><input type="text" class="mono" id="gapIn" inputmode="decimal" placeholder="0" style="width:70px"></label>
     </div>
     <div class="race-row">
-      <label class="field"><span class="lbl">Pool</span><select id="pool"></select></label>
-      <span class="meta" id="floorInfo"></span>
-      <label class="field"><span class="lbl">Lights line up at</span><select id="anchor"><option value="start">Start wall (first LED)</option><option value="far">Far wall (last LED)</option></select></label>
+      <label class="field swim-only"><span class="lbl">Pool</span><select id="pool"></select></label>
+      <span class="meta swim-only" id="floorInfo"></span>
+      <label class="field swim-only"><span class="lbl">Lights line up at</span><select id="anchor"><option value="start">Start wall (first LED)</option><option value="far">Far wall (last LED)</option></select></label>
       <label class="field"><span class="lbl">Color order</span><select id="colorOrder">
         <option>GRB</option><option>RGB</option><option>BRG</option><option>RBG</option><option>GBR</option><option>BGR</option></select></label>
       <button class="btn small" id="testBtn">Run wiring test</button>
     </div>
     <div id="revList" class="race-row"></div>
     <p class="meta">Controller board: pick the board in the box (changing it restarts the controller). The Gledopto's relay powers its 4 output terminals; leave "on when pin low" off unless the wiring test leaves every strip dark. LEDs per lane: every LED on the strip (686 for 30 LEDs/m over 25 yd, 1372 for 60 LEDs/m, 1500 for five uncut 5 m reels). Changing it restarts the controller. Strip layout: LEDs per meter (60) lets the lights use real distances; leave it blank to stretch all LEDs evenly over 25 yd. LEDs per reel (300) and Gap at joins (14) skip the dark connector between reels. "Far wall" puts the last LED against the far wall and counts back from there; LEDs that end up on the start wall or deck stay dark. Wiring test (15 seconds): the whole strand lights up, a different color each yard: red, orange, yellow, green, blue, then repeating, so a red yard starts at 0, 5, 10, 15 and 20 yards and the last yard at the far wall is blue. If the first yard isn&#39;t red, change Color order. If red is at the far wall instead, check &quot;Strip cable at far wall&quot; for that lane. LEDs that land on the wall or deck glow dim white.</p>
+    <p class="meta track-only">Track: lane 1's strip is used, measured in meters from its start end (where the athlete runs from). "Strip cable at the finish end" if the data cable is at the far end. The wiring test shows a different color each meter, red at 0, 5, 10, 15, 20 and 25 m. Outdoors, turn Brightness up.</p>
   </details>
 
   <div class="card" id="funCard">
@@ -197,9 +210,10 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   </div>
 
   <footer>
-    <p>Quick set: <code>10x100 @1:40 hold 1:10</code>. "@" or "on" is the interval (swim + rest), "hold" is the time for each repeat. Use <code>x</code> with no reps, or ∞ in the Reps tile, for a set that keeps going. Underwaters: <code>10x25 @:30 uw 15 at 2.5</code> runs the light 15 yards off the wall at 2.5 yd/s, then it goes dark.</p>
-    <p>Each lane card has a <b>Lights run</b> picker: Pace, By repeat, Race splits or Underwater. The lights run only the one you pick; the settings for the others are kept for when you switch back.</p>
-    <p>For race pace, open "Race pace" on a lane, pick a swimmer, enter a goal time and make splits; you can edit any 25 by hand. Change one swimmer's hold under "Swimmers" to give them their own pace in a shared lane. If the phone loses Wi-Fi, the lights keep running; reconnect to "MN-PaceLights" and reopen this page.</p>
+    <p class="track-only"><b>Track:</b> tap <b>Go</b> for a countdown (red blinks at the start end of the strip, then a green flash). <b>Block start</b> runs a goal time from the blocks, speeding up like a sprinter. <b>Flying start</b>: the athlete runs the run-in (no lights) in the run-in time, the light picks them up at the start of the strip and holds the pace. <b>Jump approach</b> lights each foot strike from that athlete's step plan; the board is a dim white line.</p>
+    <p class="swim-only">Quick set: <code>10x100 @1:40 hold 1:10</code>. "@" or "on" is the interval (swim + rest), "hold" is the time for each repeat. Use <code>x</code> with no reps, or ∞ in the Reps tile, for a set that keeps going. Underwaters: <code>10x25 @:30 uw 15 at 2.5</code> runs the light 15 yards off the wall at 2.5 yd/s, then it goes dark.</p>
+    <p class="swim-only">Each lane card has a <b>Lights run</b> picker: Pace, By repeat, Race splits or Underwater. The lights run only the one you pick; the settings for the others are kept for when you switch back.</p>
+    <p class="swim-only">For race pace, open "Race pace" on a lane, pick a swimmer, enter a goal time and make splits; you can edit any 25 by hand. Change one swimmer's hold under "Swimmers" to give them their own pace in a shared lane. If the phone loses Wi-Fi, the lights keep running; reconnect to "MN-PaceLights" and reopen this page.</p>
   </footer>
 </div>
 
@@ -227,7 +241,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5, mode: "pace" });
   const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
 
-  let state = { lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", pool: "flat", floor: [], colorOrder: "GRB", board: "gledopto", relayLow: false, lanes: [newLane(0)] };
+  let state = { sport: "swim", track: null, lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", pool: "flat", floor: [], colorOrder: "GRB", board: "gledopto", relayLow: false, lanes: [newLane(0)] };
   // ---------- strip layout (same math as the firmware's StripGeo) ----------
   // Where each LED sits, in yards from the start wall. LEDs outside 0..25 stay dark.
   // Each lane can have its own LED count while lanes are being built (lane.leds; blank = LEDs per lane).
@@ -262,6 +276,91 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   const geoU = (g, q) => q * g.pitch + (g.perReel > 0 ? Math.floor(q / g.perReel) * g.gap : 0);
   const ledYd = (g, rev, q) => { const u = geoU(g, q), L = geoU(g, g.n - 1), F = fLen(); return ydFromFloor(!rev ? (g.far ? F - (L - u) : u) : (g.far ? L - u : F - u)); };
   const ledsInPool = (g, rev) => { let c = 0; for (let q = 0; q < g.n; q++) { const y = ledYd(g, rev, q); if (y >= 0 && y <= 25) c++; } return c; };
+
+  // ---------- track (lane 1's strip along a track or runway, in meters) ----------
+  // Same math as the firmware's Track in pace_logic.h. Distances are meters from the
+  // strip's start end; the clock counts down from -countdown and 0 is "go".
+  const ACCEL = { quick: [0.9, "Quick (explosive)"], normal: [1.2, "Normal"], gradual: [1.5, "Gradual"], even: [0, "Even pace"] };
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const newAthlete = (n) => ({ name: "Athlete " + n, event: "tj", approach: 30, n: 14, speed: 8, hop: 4.5, step: 3.5, marks: [] });
+  const defaultTrack = () => ({ mode: "blocks", countdown: 3, lightLen: 2,
+    blocks: { dist: 25, time: 3.9, accel: "normal", tau: 1.2, react: 0 },
+    fly: { runIn: 20, delay: 3, dist: 25, time: 2.8 },
+    jump: { board: 18, lead: 0.25, athlete: 0, athletes: [] } });
+  // Step plan for one athlete: foot strikes from first movement to the board, plus
+  // the hop and step landings for a triple jump. [meters from the board, seconds after go].
+  // The run speeds up gradually (like a sprint start, but slower) to the speed at the board;
+  // steps get longer through the run, with a longer second-to-last and shorter last step.
+  function makeMarks(a) {
+    const A = +a.approach, N = Math.round(+a.n), vB = +a.speed, tau = 1.8;
+    if (!(A > 0 && N >= 2 && N <= 30 && vB > 0)) return [];
+    const g = (T) => { const e = 1 - Math.exp(-T / tau); return vB * (T - tau * e) / e; };
+    let lo = 0.3, hi = 40;
+    for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (g(m) < A) lo = m; else hi = m; }
+    const T = (lo + hi) / 2, vmax = vB / (1 - Math.exp(-T / tau));
+    const d = (t) => vmax * (t - tau * (1 - Math.exp(-t / tau)));
+    const w = Array.from({ length: N }, (_, i) => 1 - 0.55 * Math.exp(-i / 3));
+    if (N >= 3) { w[N - 2] *= 1.04; w[N - 1] *= 0.96; }
+    const sw = w.reduce((x, y) => x + y, 0);
+    const out = []; let x = 0;
+    for (let i = 0; i < N; i++) {
+      x += A * w[i] / sw;
+      let p = 0, q = T;
+      for (let k = 0; k < 50; k++) { const m = (p + q) / 2; if (d(m) < x) p = m; else q = m; }
+      out.push([r2(x - A), r2((p + q) / 2)]);
+    }
+    out[N - 1] = [0, r2(T)];
+    if (a.event === "tj" && a.hop > 0 && a.step > 0) {
+      const tH = T + a.hop / (0.9 * vB);          // the athlete slows a little in each phase
+      out.push([r2(+a.hop), r2(tH)]);
+      out.push([r2(+a.hop + +a.step), r2(tH + 0.12 + a.step / (0.8 * vB))]);
+    }
+    return out;
+  }
+  const fixTrack = () => {
+    const d = defaultTrack(), k = state.track && typeof state.track === "object" ? state.track : {};
+    state.track = { ...d, ...k, blocks: { ...d.blocks, ...(k.blocks || {}) }, fly: { ...d.fly, ...(k.fly || {}) }, jump: { ...d.jump, ...(k.jump || {}) } };
+    const j = state.track.jump;
+    if (!Array.isArray(j.athletes) || !j.athletes.length) { j.athletes = [newAthlete(1)]; j.athletes[0].marks = makeMarks(j.athletes[0]); }
+    j.athletes.forEach((a) => { if (!Array.isArray(a.marks)) a.marks = []; });
+    if (!(j.athlete >= 0 && j.athlete < j.athletes.length)) j.athlete = 0;
+    if (!ACCEL[state.track.blocks.accel]) state.track.blocks.accel = "normal";
+    state.track.blocks.tau = ACCEL[state.track.blocks.accel][0];
+    if (state.sport !== "track") state.sport = "swim";
+  };
+  const isTrack = () => state.sport === "track";
+  const tgeo = () => { const n = laneN(state.lanes[0]); return state.ledsPerM > 0 ? { n, pitch: 1 / state.ledsPerM, perReel: state.ledsPerReel || 0, gap: (state.gapIn || 0) * 0.0254 } : { n, pitch: 25 / (n - 1), perReel: 0, gap: 0 }; };
+  const stripM = () => { const g = tgeo(); return geoU(g, g.n - 1); };
+  const ledM = (g, q) => { const u = geoU(g, q); return state.lanes[0].reverse ? geoU(g, g.n - 1) - u : u; };
+  const curAthlete = () => { const j = state.track.jump; return j.athletes[j.athlete] || null; };
+  const curMarks = () => { const a = curAthlete(); return a ? a.marks : []; };
+  // ---- track math start (checked against the firmware by test/track_test) ----
+  const sprintX = (tt, D, T, tau) => {
+    if (tt <= 0) return 0;
+    if (tt >= T) return D;
+    if (tau < 0.05) return D * tt / T;
+    const v = D / (T - tau * (1 - Math.exp(-T / tau)));
+    return v * (tt - tau * (1 - Math.exp(-tt / tau)));
+  };
+  const trackEnd = (k) => k.mode === "blocks" ? k.blocks.react + k.blocks.time : k.mode === "fly" ? k.fly.delay + k.fly.time : (curMarks().length ? curMarks()[curMarks().length - 1][1] : 0) + 0.3;
+  function trackState(k, t) {
+    if (k.mode === "blocks") {
+      const b = k.blocks, tt = t - b.react;
+      if (tt < 0) return { phase: "ready", x: 0 };
+      if (tt >= b.time) return { phase: "done", x: b.dist };
+      return { phase: "swim", x: sprintX(tt, b.dist, b.time, b.tau) };
+    }
+    if (k.mode === "fly") {
+      const f = k.fly, tt = t - f.delay;
+      if (tt < 0) return { phase: "ready", x: 0 };
+      if (tt >= f.time) return { phase: "done", x: f.dist };
+      return { phase: "swim", x: f.dist * tt / f.time };
+    }
+    if (t < 0) return { phase: "ready", x: 0 };
+    return { phase: t > trackEnd(k) ? "done" : "swim", x: 0 };
+  }
+  // ---- track math end ----
+  const leadIn = () => (isTrack() ? -state.track.countdown : LEAD_IN);
   try {
     const saved = JSON.parse(localStorage.getItem("paceLightsCtl") || "null");
     if (saved && Array.isArray(saved.lanes) && saved.lanes.length) {
@@ -270,6 +369,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     }
   } catch (e) {}
   state.lanes = state.lanes.slice(0, MAX_LANES);
+  fixTrack();
   // ---------- talking to the controller ----------
   let device = false, serverT = LEAD_IN, serverAt = 0, serverRunning = false;
   const httpApi = (path, body) => fetch(path, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : body, cache: "no-store" }).then((r) => r.json());
@@ -382,7 +482,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     device = true; serverT = r.t; serverAt = performance.now(); serverRunning = r.running;
     playing = r.running;
     const pb = document.getElementById("play");
-    if (pb) pb.textContent = r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
+    if (pb) pb.textContent = isTrack() ? (r.running ? "Stop" : "Go") : r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
     setConn(true, r.testing ? "Wiring test running" : r.fun === 1 ? "Party lights on" : r.fun === 2 ? (r.mic ? "Music lights: following the music" : "Music lights (no mic on this board, pulsing on its own)") : "Connected to lights");
     const fun = r.fun || 0;   // 0 off, 1 party lights, 2 music lights
     const pt = document.getElementById("party"), mu = document.getElementById("music");
@@ -391,7 +491,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   };
   const poll = () => (HOSTED && !ble) ? Promise.resolve() : api("/api/state").then(applyServerState).catch(() => { if (device) setConn(false, "Lost connection, retrying"); else setConn(false, "Simulator"); });
 
-  let t = LEAD_IN, playing = false, last = null;
+  let t = leadIn(), playing = false, last = null;
 
   // ---------- time helpers ----------
   const parseTime = (s) => {
@@ -491,6 +591,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     for (let i = 1; i <= maxLanes(); i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
   };
   const syncTop = () => {
+    $("sport").value = state.sport; document.body.classList.toggle("track", isTrack());
     if (state.board !== "chip") state.board = "gledopto";
     fillLaneSel(); state.lanes = state.lanes.slice(0, maxLanes());
     $("board").value = state.board; $("relayLow").checked = !!state.relayLow; $("relayRow").style.display = state.board === "gledopto" ? "" : "none";
@@ -501,7 +602,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   function renderRev() {
     $("revList").innerHTML = state.lanes.map((l, i) => `<div class="laneRow"><b>Lane ${i + 1}</b>
       <label>LEDs <input type="text" class="mono" id="lleds${i}" inputmode="numeric" style="width:80px" placeholder="${state.ledsPerLane}" value="${l.leds >= 10 ? l.leds : ""}" aria-label="Lane ${i + 1} LEDs"></label>
-      <label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> strip cable at far wall</label></div>`).join("");
+      <label><input type="checkbox" id="rev${i}"${l.reverse ? " checked" : ""}> ${isTrack() ? "strip cable at the finish end" : "strip cable at far wall"}</label></div>`).join("");
     state.lanes.forEach((l, i) => {
       $("rev" + i).addEventListener("change", (e) => { l.reverse = e.target.checked; save(); resize(); });
       $("lleds" + i).addEventListener("change", (e) => { const v = parseInt(e.target.value); l.leds = v >= 10 && v <= 1600 ? v : 0; e.target.value = l.leds || ""; save(); resize(); });
@@ -536,13 +637,19 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     state.lanes.length = n; save(); renderCards(); renderRev(); resize();
   });
   $("lightLen").addEventListener("change", (e) => { const v = parseFloat(e.target.value); if (v > 0 && v <= 10) state.lightLen = v; e.target.value = state.lightLen; save(); });
+  $("sport").addEventListener("change", (e) => {
+    state.sport = e.target.value === "track" ? "track" : "swim";
+    t = leadIn(); playing = false; last = null; playBtn.textContent = isTrack() ? "Go" : "Start";
+    syncTop(); save(); renderTrack(); resize();
+  });
   playBtn.addEventListener("click", () => {
+    if (isTrack() && !device) { playing = !playing; t = leadIn(); last = null; playBtn.textContent = playing ? "Stop" : "Go"; return; }
     if (device) { api(playing ? "/api/pause" : "/api/start", "").then(applyServerState).catch(() => setConn(false, "Lost connection, retrying")); return; }
     playing = !playing; last = null; playBtn.textContent = playing ? "Pause" : (t > LEAD_IN ? "Resume" : "Start");
   });
   $("reset").addEventListener("click", () => {
     if (device) { api("/api/reset", "").then(applyServerState).catch(() => {}); return; }
-    t = LEAD_IN; playing = false; playBtn.textContent = "Start";
+    t = leadIn(); playing = false; playBtn.textContent = isTrack() ? "Go" : "Start";
   });
 
   // ---------- lane cards ----------
@@ -810,6 +917,157 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     const w = $(`l${i}-warn`); w.hidden = !problems.length; w.textContent = problems.join(" ");
   }
 
+  // ---------- track card ----------
+  const TMODES = [["blocks", "Block start"], ["fly", "Flying start"], ["jump", "Jump approach"]];
+  const TMODE_HELP = {
+    blocks: "Out of the blocks: the light speeds up like a sprinter and reaches the finish at the goal time.",
+    fly: "The athlete runs the run-in (no lights) in the run-in time. The light picks them up at the start of the strip and holds the pace to the end.",
+    jump: "Each foot strike lights up where and when it should land, from the athlete's own step plan. The board is a dim white line."
+  };
+  const num = (v) => { const x = parseTime(String(v).replace(/\s*(s|m|m\/s)$/i, "")); return isFinite(x) ? x : NaN; };
+  const fld = (id, label, value, w, extra) => `<label class="field"><span class="lbl">${label}</span><input type="text" class="mono" id="${id}" inputmode="decimal" value="${value}" style="width:${w || 80}px"${extra || ""}></label>`;
+  const f2 = (v) => (Math.round(v * 100) / 100).toFixed(2);
+  const sTime = (v) => (v >= 60 ? fmt(v, true) : f2(v) + " s");
+  // Time to reach x meters in a block start (for the 10 m split).
+  const blocksTimeAt = (b, x) => { let p = 0, q = b.time; for (let k = 0; k < 50; k++) { const m = (p + q) / 2; if (sprintX(m, b.dist, b.time, b.tau) < x) p = m; else q = m; } return (p + q) / 2; };
+  // Where the athlete should be (meters from the strip start), for the runner marker. null = not running.
+  function runnerX(k, tm) {
+    if (tm < 0) return null;
+    if (k.mode === "blocks") return sprintX(tm - k.blocks.react, k.blocks.dist, k.blocks.time, k.blocks.tau);
+    if (k.mode === "fly") { const f = k.fly; return tm < f.delay ? -f.runIn + f.runIn * tm / Math.max(0.01, f.delay) : Math.min(f.dist, f.dist * (tm - f.delay) / f.time); }
+    const mk = curMarks(), a = curAthlete();
+    if (!mk.length || !a) return null;
+    let px = -a.approach, pt = 0;
+    for (const [x, tt] of mk) { if (tm <= tt) return k.jump.board + px + (x - px) * (tm - pt) / Math.max(0.01, tt - pt); px = x; pt = tt; }
+    return k.jump.board + px;
+  }
+
+  function renderTrack() {
+    const el = $("trackCard"), k = state.track, m = k.mode, L = stripM();
+    let body = "";
+    if (m === "blocks") {
+      const b = k.blocks;
+      body = `<div class="race-row">${fld("tb-dist", "Distance (m)", b.dist)}${fld("tb-time", "Goal time (s)", b.time)}
+        <label class="field"><span class="lbl">Acceleration</span><select id="tb-accel">${Object.entries(ACCEL).map(([v, [, n]]) => `<option value="${v}"${b.accel === v ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+        ${fld("tb-react", "Reaction (s)", b.react, 70)}</div>
+        <p class="meta">Reaction: how long after the green flash the light leaves (0.15 is typical; 0 = on the flash). Acceleration sets how quickly the light gets up to top speed; the time at the finish is the same either way.</p>`;
+    } else if (m === "fly") {
+      const f = k.fly;
+      body = `<div class="race-row">${fld("tf-runin", "Run-in (m), no lights", f.runIn, 90)}${fld("tf-delay", "Run-in time (s)", f.delay)}
+        ${fld("tf-dist", "Lit distance (m)", f.dist)}${fld("tf-time", "Lit time (s)", f.time)}</div>
+        <div class="race-row"><button class="btn small" id="tf-match">Lit pace = run-in pace</button>
+        <span class="meta">Start the athlete the run-in distance before the strip. Run-in time is the delay: after the green flash, the start of the strip glows until the light leaves.</span></div>`;
+    } else {
+      const j = k.jump, a = curAthlete();
+      const rows = a.marks.map(([x, tt], q) => {
+        const kind = x < -0.01 ? "step" : x > 0.01 ? "land" : "board";
+        const sx = j.board + x, on = sx >= 0 && sx <= L;
+        const what = kind === "step" ? `Step ${q + 1}` : kind === "board" ? "Takeoff (board)" : (q === a.marks.length - 1 && a.marks.length >= 2 && a.marks[q - 1][0] > 0.01 ? "Step landing" : "Hop landing");
+        const mv = kind === "step" ? f2(-x) : kind === "land" ? f2(x) : "0.00";
+        return `<tr class="${on ? "" : "off"}"><td>${what}${on ? "" : " (off strip)"}</td>
+          <td><input type="text" inputmode="decimal" id="tm-x${q}" value="${mv}"${kind === "board" ? " disabled" : ""} aria-label="${what} meters"> ${kind === "land" ? "past" : "to board"}</td>
+          <td><input type="text" inputmode="decimal" id="tm-t${q}" value="${f2(tt)}" aria-label="${what} time"></td></tr>`;
+      }).join("");
+      body = `<div class="race-row">${fld("tj-board", "Board at (m along strip)", j.board, 90)}${fld("tj-lead", "Light each step early (s)", j.lead, 80)}</div>
+        <div class="race-row">
+          <label class="field"><span class="lbl">Athlete</span><select id="tj-ath">${j.athletes.map((x, q) => `<option value="${q}"${q === j.athlete ? " selected" : ""}>${x.name.replace(/</g, "&lt;")}</option>`).join("")}</select></label>
+          <label class="field"><span class="lbl">Name</span><input type="text" id="tj-name" value="${a.name.replace(/"/g, "&quot;")}" style="width:150px"></label>
+          <button class="btn small" id="tj-new">New athlete</button>
+          <button class="btn small" id="tj-del"${j.athletes.length < 2 ? " disabled" : ""}>Delete</button>
+        </div>
+        <div class="race-row">
+          <label class="field"><span class="lbl">Event</span><select id="tj-event"><option value="tj"${a.event === "tj" ? " selected" : ""}>Triple jump</option><option value="lj"${a.event === "lj" ? " selected" : ""}>Long jump</option></select></label>
+          ${fld("tj-app", "Approach (m)", a.approach, 70)}${fld("tj-n", "Steps", a.n, 60, ' title="Every foot contact, takeoff included (an 8-stride approach is 16 steps)"')}${fld("tj-v", "Speed at board (m/s)", a.speed, 70)}
+          ${a.event === "tj" ? fld("tj-hop", "Hop (m)", a.hop, 60) + fld("tj-step", "Step (m)", a.step, 60) : ""}
+          <button class="btn small primary" id="tj-make">Make step plan</button>
+        </div>
+        <p class="meta">Steps = every foot contact, takeoff included (an 8-stride approach is 16 steps). Make step plan fills the table from these numbers; then edit any step from a checkmark, tape or video. Times count from the athlete's first movement on the green flash.</p>
+        <div class="marks-wrap"><table class="marks"><thead><tr><th>Mark</th><th>Meters</th><th>Time (s)</th></tr></thead><tbody>${rows || '<tr><td colspan="3">No step plan yet: tap Make step plan.</td></tr>'}</tbody></table></div>`;
+    }
+    el.innerHTML = `
+      <h2 style="margin:0;font-size:1.05rem">Track: lane 1 strip, ${f2(L)} m</h2>
+      <div class="field"><span class="lbl">Lights run</span>
+        <div class="seg modes" role="group" aria-label="Track mode">${TMODES.map(([v, n]) => `<button type="button" id="tm-${v}" aria-pressed="${m === v}">${n}</button>`).join("")}</div>
+        <span class="meta">${TMODE_HELP[m]}</span></div>
+      <div class="readout" id="tr-readout"></div>
+      ${body}
+      <div class="race-row">${fld("tr-count", "Countdown (s)", k.countdown, 60)}${fld("tr-len", "Light length (m)", k.lightLen, 60)}</div>
+      <div class="warn" id="tr-warn" hidden></div>
+      <div class="status" id="tr-status"></div>`;
+
+    const done = (rerender) => { save(); if (rerender !== false) renderTrack(); resize(); };
+    TMODES.forEach(([v]) => $("tm-" + v).addEventListener("click", () => { k.mode = v; if (!device) { t = leadIn(); playing = false; playBtn.textContent = "Go"; } done(); }));
+    const onNum = (id, set, min, max) => { const e = $(id); if (e) e.addEventListener("change", () => { const v = num(e.value); if (v >= min && v <= max) set(v); done(); }); };
+    onNum("tr-count", (v) => { k.countdown = Math.round(v); if (!device && !playing) t = leadIn(); }, 1, 10);
+    onNum("tr-len", (v) => (k.lightLen = v), 0.3, 10);
+    if (m === "blocks") {
+      onNum("tb-dist", (v) => (k.blocks.dist = v), 1, 200); onNum("tb-time", (v) => (k.blocks.time = v), 0.5, 60);
+      onNum("tb-react", (v) => (k.blocks.react = v), 0, 1);
+      $("tb-accel").addEventListener("change", (e) => { k.blocks.accel = e.target.value; k.blocks.tau = ACCEL[e.target.value][0]; done(); });
+    } else if (m === "fly") {
+      onNum("tf-runin", (v) => (k.fly.runIn = v), 0, 400); onNum("tf-delay", (v) => (k.fly.delay = v), 0, 120);
+      onNum("tf-dist", (v) => (k.fly.dist = v), 1, 200); onNum("tf-time", (v) => (k.fly.time = v), 0.5, 60);
+      $("tf-match").addEventListener("click", () => { const f = k.fly; if (f.runIn > 0 && f.delay > 0) { f.time = r2(f.dist * f.delay / f.runIn); done(); } });
+    } else {
+      const j = k.jump, a = curAthlete();
+      onNum("tj-board", (v) => (j.board = v), 0, 200); onNum("tj-lead", (v) => (j.lead = v), 0, 1);
+      $("tj-ath").addEventListener("change", (e) => { j.athlete = +e.target.value; done(); });
+      $("tj-name").addEventListener("change", (e) => { a.name = e.target.value.trim() || a.name; done(); });
+      $("tj-new").addEventListener("click", () => { if (j.athletes.length >= 30) return; const n = newAthlete(j.athletes.length + 1); n.marks = makeMarks(n); j.athletes.push(n); j.athlete = j.athletes.length - 1; done(); });
+      $("tj-del").addEventListener("click", () => { if (j.athletes.length < 2 || !confirm(`Delete ${a.name}?`)) return; j.athletes.splice(j.athlete, 1); j.athlete = Math.min(j.athlete, j.athletes.length - 1); done(); });
+      $("tj-event").addEventListener("change", (e) => { a.event = e.target.value; done(); });
+      onNum("tj-app", (v) => (a.approach = v), 5, 60); onNum("tj-n", (v) => (a.n = Math.round(v)), 2, 30); onNum("tj-v", (v) => (a.speed = v), 2, 12);
+      onNum("tj-hop", (v) => (a.hop = v), 0.5, 10); onNum("tj-step", (v) => (a.step = v), 0.5, 10);
+      $("tj-make").addEventListener("click", () => { if (a.marks.length && !confirm("Replace this athlete's step plan with a new one from these numbers?")) return; a.marks = makeMarks(a); done(); });
+      a.marks.forEach(([x], q) => {
+        $("tm-x" + q).addEventListener("change", (e) => { const v = num(e.target.value); if (v >= 0 && v <= 60) a.marks[q][0] = r2(x < 0 ? -v : v); done(); });
+        $("tm-t" + q).addEventListener("change", (e) => { const v = num(e.target.value); if (v >= 0 && v <= 30) { a.marks[q][1] = r2(v); a.marks.sort((p, r) => p[1] - r[1]); } done(); });
+      });
+    }
+    trackMeta();
+  }
+  // Readout numbers and warnings for the track card.
+  function trackMeta() {
+    const k = state.track, L = stripM(), ro = $("tr-readout"), problems = [];
+    if (!ro) return;
+    const box = (l, v) => `<div><span class="lbl">${l}</span><b>${v}</b></div>`;
+    if (k.mode === "blocks") {
+      const b = k.blocks, vTop = b.tau > 0.05 ? b.dist / (b.time - b.tau * (1 - Math.exp(-b.time / b.tau))) * (1 - Math.exp(-b.time / b.tau)) : b.dist / b.time;
+      ro.innerHTML = box("10 m split", b.dist >= 10 ? sTime(blocksTimeAt(b, 10) + b.react) : "–") + box("Top speed", f2(vTop) + " m/s") + box("Avg speed", f2(b.dist / b.time) + " m/s") + box(`${b.dist} m`, sTime(b.time + b.react));
+      if (b.dist > L + 0.05) problems.push(`The strip is ${f2(L)} m, so the light stops at the end of the strip before ${b.dist} m.`);
+    } else if (k.mode === "fly") {
+      const f = k.fly, vin = f.delay > 0 ? f.runIn / f.delay : 0, vlit = f.dist / f.time;
+      ro.innerHTML = box("Run-in speed", f.runIn > 0 && f.delay > 0 ? f2(vin) + " m/s" : "–") + box("Lit speed", f2(vlit) + " m/s") + box("Total", `${r2(f.runIn + f.dist)} m`) + box("Total time", sTime(f.delay + f.time));
+      if (f.dist > L + 0.05) problems.push(`The strip is ${f2(L)} m, so the light stops at the end of the strip before ${f.dist} m.`);
+      if (vin > 0 && vlit > vin * 1.6) problems.push(`The lit pace (${f2(vlit)} m/s) is much faster than the run-in average (${f2(vin)} m/s); the athlete may not catch the light.`);
+    } else {
+      const a = curAthlete(), mk = a.marks, j = k.jump;
+      const brd = mk.findIndex(([x]) => Math.abs(x) <= 0.01);
+      const onStrip = mk.filter(([x]) => j.board + x >= 0 && j.board + x <= L).length;
+      const lastStep = brd >= 1 ? mk[brd][0] - mk[brd - 1][0] : NaN;
+      ro.innerHTML = box("Approach time", brd >= 0 ? sTime(mk[brd][1]) : "–") + box("Marks on strip", `${onStrip} of ${mk.length}`) + box("Last step", isFinite(lastStep) ? f2(lastStep) + " m" : "–") + box("Board speed", f2(a.speed) + " m/s");
+      if (!mk.length) problems.push("No step plan yet: tap Make step plan.");
+      else if (brd < 0) problems.push("The plan has no takeoff mark at the board (0 m).");
+      if (j.board > L) problems.push(`The board (${j.board} m) is past the end of the ${f2(L)} m strip.`);
+      const before = mk.filter(([x]) => j.board + x < 0).length;
+      if (before) problems.push(`The first ${before} step${before > 1 ? "s are" : " is"} before the strip starts and stay${before > 1 ? "" : "s"} dark.`);
+    }
+    const w = $("tr-warn"); w.hidden = !problems.length; w.textContent = problems.join(" ");
+  }
+  function trackStatus() {
+    const el = $("tr-status"); if (!el) return;
+    const k = state.track, s = trackState(k, t);
+    let txt;
+    if (t < 0) txt = `countdown ${Math.ceil(-t)}`;
+    else if (k.mode === "jump") {
+      const mk = curMarks(), nxt = mk.findIndex(([, tt]) => tt >= t);
+      txt = s.phase === "done" ? `done · ${curAthlete().name}` : nxt >= 0 ? `${f2(t)} s · next: mark ${nxt + 1} of ${mk.length} at ${f2(mk[nxt][1])} s` : `${f2(t)} s`;
+    } else if (k.mode === "fly" && s.phase === "ready") txt = `run-in · light leaves in ${f2(k.fly.delay - t)} s`;
+    else if (s.phase === "swim") txt = `${f2(t)} s · light at ${s.x.toFixed(1)} m`;
+    else txt = `done · ${k.mode === "blocks" ? k.blocks.dist + " m in " + sTime(k.blocks.time + k.blocks.react) : r2(k.fly.runIn + k.fly.dist) + " m in " + sTime(k.fly.delay + k.fly.time)}`;
+    el.innerHTML = `<div><span class="dot" style="background:${COLORS[0]}"></span><span>${txt}</span></div>`;
+  }
+
   // ---------- canvas ----------
   const cv = $("cv"), ctx = cv.getContext("2d");
   let W = 0, H = 0, dpr = 1;
@@ -818,9 +1076,10 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = cv.parentElement.clientWidth;
-    H = state.lanes.length * laneH() + 12;
+    H = isTrack() ? 120 : state.lanes.length * laneH() + 12;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (isTrack()) { const g = tgeo(); $("ledInfo").textContent = `Lane 1 strip: ${g.n} LEDs, ${f2(stripM())} m`; if ($("trackCard").innerHTML) trackMeta(); return; }
     $("ledInfo").textContent = state.lanes.map((l, i) => {
       const g = geo(l), inPool = ledsInPool(g, !!l.reverse), lab = state.lanes.length > 1 ? `Lane ${i + 1}: ` : "";
       return inPool < g.n ? `${lab}${inPool} of ${g.n} LEDs in the pool` : `${lab}${g.n} LEDs`;
@@ -828,7 +1087,74 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
   }
   new ResizeObserver(resize).observe(cv.parentElement);
 
+  // Runway view: the strip seen from above, with any run-in or approach before it.
+  function drawTrack() {
+    const k = state.track, L = stripM(), g = tgeo();
+    let xMin = 0, xMax = L;
+    if (k.mode === "fly") xMin = -Math.min(k.fly.runIn, 60);
+    if (k.mode === "jump") { const a = curAthlete(); xMin = Math.min(0, k.jump.board - a.approach); xMax = Math.max(L, ...curMarks().map(([x]) => k.jump.board + x + 0.5)); }
+    const pad = 16, sc = (W - pad * 2) / Math.max(1, xMax - xMin), X = (x) => pad + (x - xMin) * sc;
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "light";
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = dark ? "#4a2219" : "#a9472f"; ctx.fillRect(0, 0, W, H);
+    const top = 30, bot = 86, cy = (top + bot) / 2;
+    ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fillRect(0, top, W, 2); ctx.fillRect(0, bot, W, 2);
+    if (xMin < 0) {
+      ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(X(xMin), top + 2, X(0) - X(xMin), bot - top - 2);
+      ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.font = "600 12px system-ui, sans-serif"; ctx.textBaseline = "middle";
+      ctx.fillText(k.mode === "fly" ? `Run-in ${k.fly.runIn} m (no lights)` : "Approach before the strip", X(xMin) + 6, bot + 14);
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.font = "600 11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+    for (let m = 0; m <= L + 0.01; m += 5) {
+      ctx.fillRect(X(m) - 0.5, top - 6, 1, 6);
+      const lab = m + " m", lw = ctx.measureText(lab).width;
+      ctx.fillText(lab, X(m) + 2 + lw > W - 4 ? X(m) - lw - 2 : X(m) + 2, top - 12);
+    }
+    if (k.mode === "jump") {
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(X(k.jump.board) - 2, top + 2, 4, bot - top - 2);
+      ctx.fillText("Board", X(k.jump.board) + 4, bot + 14);
+      curMarks().forEach(([x]) => { ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fillRect(X(k.jump.board + x) - 1, cy + 10, 2, 8); });
+    }
+    const xs = []; for (let q = 0; q < g.n; q++) xs.push(ledM(g, q));
+    const step = sc * g.pitch;
+    ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(X(0), cy - 3, X(L) - X(0), 6);
+    if (step >= 3) { ctx.fillStyle = "rgba(255,255,255,0.18)"; xs.forEach((x) => ctx.fillRect(X(x) - 0.75, cy - 0.75, 1.5, 1.5)); }
+    const lit = (a, b, color, alphaFn) => {
+      a = Math.max(0, Math.min(L, a)); b = Math.max(0, Math.min(L, b));
+      if (b < a) [a, b] = [b, a];
+      if (b - a < 1e-6 && (a <= 0 || a >= L)) return;
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = color;
+      ctx.globalAlpha = 0.2; ctx.fillRect(X(a) - 3, cy - 9, (b - a) * sc + 6, 18);
+      ctx.globalAlpha = 0.3; ctx.fillRect(X(a) - 1, cy - 5, (b - a) * sc + 2, 10);
+      ctx.restore();
+      const sz = step >= 3 ? 3 : Math.max(1.5, step + 0.5);
+      for (const u of xs) { if (u < a - 1e-6 || u > b + 1e-6) continue; ctx.globalAlpha = alphaFn(u); ctx.fillStyle = color; ctx.fillRect(X(u) - sz / 2, cy - 2, sz, 4); }
+      ctx.globalAlpha = 1;
+    };
+    // same lights as the firmware's drawTrack()
+    if (t < 0 && t >= -k.countdown && ((-t) % 1) > 0.5) lit(0, 1, "#ff0000", () => 1);
+    if (t >= 0 && t < 0.3) lit(0, 2, "#00ff00", () => 1);
+    if (k.mode === "jump") {
+      const live = t <= trackEnd(k);
+      curMarks().forEach(([x, tm]) => {
+        const sx = k.jump.board + x, c = x < -0.01 ? "#38e8ff" : x > 0.01 ? "#ff8a2b" : "#ffffff";
+        if (t >= tm - k.jump.lead && t < tm + 0.08) lit(sx - 0.25, sx + 0.25, c, () => 1);
+        else if (t < 0 && live) lit(sx - 0.1, sx + 0.1, c, () => 0.25);
+      });
+    } else {
+      const s = trackState(k, t);
+      if (s.phase === "swim") lit(s.x - k.lightLen, s.x, "#2bff5f", (u) => 0.35 + 0.65 * (1 - Math.abs(s.x - u) / k.lightLen));
+      else if (k.mode === "fly" && s.phase === "ready" && t >= 0.3) lit(0, 1, "#cccccc", () => 0.45 + 0.4 * Math.sin(t * 6));
+    }
+    const rx = runnerX(k, t);
+    if (rx !== null && t <= trackEnd(k) + 0.3) {
+      ctx.fillStyle = "#ffffff"; ctx.beginPath(); const px = X(Math.max(xMin, rx));
+      ctx.moveTo(px, bot - 8); ctx.lineTo(px - 6, bot + 2); ctx.lineTo(px + 6, bot + 2); ctx.closePath(); ctx.fill();
+    }
+  }
+
   function draw() {
+    if (isTrack()) { drawTrack(); return; }
     const lh = laneH();
     const wallW = 12, x0 = wallW + 8, x1 = W - wallW - 8, span = x1 - x0;
     const unitPx = span / L;
@@ -894,6 +1220,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
 
   // ---------- status ----------
   function status() {
+    if (isTrack()) { trackStatus(); $("clock").textContent = t < 0 ? "-" + Math.ceil(-t) : t.toFixed(2); return; }
     state.lanes.forEach((l, i) => {
       const el = $(`l${i}-status`); if (!el) return;
       let html = "";
@@ -914,12 +1241,16 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
 
   function frame(now) {
     if (device) t = serverRunning ? serverT + (now - serverAt) / 1000 : serverT;
-    else if (playing) { if (last != null) t += (now - last) / 1000; last = now; }
+    else if (playing) {
+      if (last != null) t += (now - last) / 1000; last = now;
+      if (isTrack() && t > trackEnd(state.track) + 1.5) { playing = false; playBtn.textContent = "Go"; }
+    }
     draw(); status();
     requestAnimationFrame(frame);
   }
 
-  renderCards(); resize();
+  renderCards(); renderTrack(); resize();
+  if (isTrack()) playBtn.textContent = "Go";
   requestAnimationFrame(frame);
   // The controller's saved setup wins over this phone's copy.
   async function loadFromDevice() {
@@ -927,7 +1258,7 @@ footer p { margin: 0 0 6px; max-width: 78ch; }
     if (cfg && Array.isArray(cfg.lanes) && cfg.lanes.length) {
       cfg.lanes.forEach(fixLane);
       state = { ...state, ...cfg }; state.lanes = state.lanes.slice(0, MAX_LANES);
-      syncTop(); renderCards(); resize();
+      fixTrack(); syncTop(); renderCards(); renderTrack(); resize();
       await poll();
     } else {
       await poll();          // brand-new controller with nothing saved: give it this phone's setup
