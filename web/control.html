@@ -129,6 +129,10 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
 .marks tr.off td { color: var(--muted); }
 .marks-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 @media (max-width: 460px) { .clock { font-size: 2.5rem; } .readout { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.rg { display: grid; grid-template-columns: 24px repeat(4, minmax(0, 1fr)); gap: 6px; align-items: center; margin-bottom: 8px; }
+.rg input { width: 100%; }
+.rg .lbl { text-align: center; }
+.rgn { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #111; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
 </style>
 </head>
 <body>
@@ -232,8 +236,8 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     race: "Swimmers with race splits follow them; the rest hold Pace.",
     uw: "The light runs the underwater distance off the push-off wall, then goes dark."
   };
-  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], uwYd: 0, uwSpeed: 2.5, mode: "pace" });
-  const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
+  const newLane = (i) => ({ ...DEFAULTS[i], overrides: {}, splits: {}, repHolds: [], swRepHolds: {}, uwYd: 0, uwSpeed: 2.5, mode: "pace" });
+  const fixLane = (l) => { if (l.reps === null) l.reps = Infinity; l.overrides = l.overrides || {}; l.splits = l.splits || {}; l.repHolds = Array.isArray(l.repHolds) ? l.repHolds.filter((v) => v > 0) : []; const srh = {}; Object.entries(l.swRepHolds || {}).forEach(([k, a]) => { if (Array.isArray(a) && a.length && a.every((v) => v > 0)) srh[k] = a.slice(0, 8); }); l.swRepHolds = srh; l.uwYd = +l.uwYd || 0; l.uwSpeed = +l.uwSpeed || 2.5; if (!["pace", "repeat", "race", "uw"].includes(l.mode)) l.mode = (l.uwYd > 0 ? "uw" : l.repHolds.length ? "repeat" : l.splits && Object.keys(l.splits).length ? "race" : "pace"); };
 
   let state = { sport: "swim", track: null, lightLen: 2, brightness: 100, ledsPerLane: 686, ledsPerM: 0, ledsPerReel: 0, gapIn: 0, anchor: "start", pool: "flat", floor: [], colorOrder: "GRB", board: "gledopto", relayLow: false, lanes: [newLane(0)] };
   // ---------- strip layout (same math as the firmware's StripGeo) ----------
@@ -552,7 +556,11 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     if (scaleHold) l.hold *= ratio;
     Object.keys(l.overrides).forEach((k) => { l.overrides[k] *= ratio; });
     if (Array.isArray(l.repHolds)) l.repHolds = l.repHolds.map((v) => v * ratio);
+    Object.keys(l.swRepHolds || {}).forEach((k) => { l.swRepHolds[k] = l.swRepHolds[k].map((v) => v * ratio); });
   };
+  // Pace by repeat: swimmer k's own list if set, otherwise the lane list.
+  const repList = (l, k) => (l.swRepHolds && l.swRepHolds[k] && l.swRepHolds[k].length ? l.swRepHolds[k] : l.repHolds) || [];
+  const hasRep = (l) => (l.repHolds && l.repHolds.length > 0) || Object.keys(l.swRepHolds || {}).some((k) => +k < l.swimmers);
   const fmt = (sec, tenths) => {
     if (!isFinite(sec)) return "∞";
     const neg = sec < 0; sec = Math.abs(sec);
@@ -615,8 +623,8 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     if (uwOn(l)) return l.uwYd / l.uwSpeed;
     const sp = validSplits(l, k);
     if (sp) return sp.reduce((a, b) => a + b, 0);
-    const rh = l.repHolds;
-    if (laneMode(l) === "repeat" && rh && rh.length) return rh[Math.max(0, r || 0) % rh.length];
+    const rh = repList(l, k);
+    if (laneMode(l) === "repeat" && rh.length) return rh[Math.max(0, r || 0) % rh.length];
     return l.overrides && l.overrides[k] > 0 ? l.overrides[k] : l.hold;
   };
   // Split plans: weights per 25, scaled so the splits add up to the goal time.
@@ -714,7 +722,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     lanesEl.innerHTML = "";
     state.lanes.forEach((l, i) => {
       const c = document.createElement("div"); c.className = "card";
-      const m = laneMode(l), byRep = m === "repeat" && l.repHolds.length > 0;
+      const m = laneMode(l), byRep = m === "repeat" && hasRep(l);
       const swRows = Array.from({ length: l.swimmers }, (_, k) => `
         <label class="sw-row"><span class="dot" style="background:${COLORS[k]}"></span>
           <input type="text" class="mono" id="l${i}-sw${k}" placeholder="${fmt(l.hold, l.hold % 1 !== 0)}" value="${l.overrides[k] ? fmt(l.overrides[k], l.overrides[k] % 1 !== 0) : ""}" aria-label="Swimmer ${k + 1} hold time"${validSplits(l, k) ? ` disabled title="Using race splits"` : ""}></label>`).join("");
@@ -765,12 +773,17 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         <details class="swimmers"${m === "repeat" ? " open" : ""}>
           <summary>Pace by repeat: broken 200 IM, descend sets</summary>
           <div class="race">
-            <p class="meta">A different hold for each repeat, all leaving on the interval. Broken 200 IM: hold <code>29, 31, 35, 30</code> (fly, back, breast, free) on <code>1:00</code>. If there are more reps than times, the list starts over. Everyone in the lane uses these times unless they have race splits.</p>
+            <p class="meta">A different hold for each repeat, all leaving on the interval. Broken 200 IM: Distance 50, Reps 4, hold <code>29, 31, 35, 30</code> (fly, back, breast, free) on <code>1:00</code>. If there are more reps than times, the list starts over. Lane times are for everyone without their own row below.</p>
             <div class="race-row">
-              <label class="field" style="flex:1 1 200px"><span class="lbl">Hold for each repeat</span>
+              <label class="field" style="flex:1 1 200px"><span class="lbl">Lane times (everyone)</span>
                 <input type="text" class="mono" id="l${i}-rh" value="${l.repHolds.map(fmtHold).join(", ")}" placeholder="29, 31, 35, 30"></label>
               <label class="field"><span class="lbl">Interval</span>
                 <input type="text" class="mono" id="l${i}-rhiv" value="${fmt(l.interval)}" placeholder="1:00" style="width:80px"></label>
+            </div>
+            <p class="meta" style="margin:10px 0 4px"><b>Each swimmer's own times</b> (up to ${MAX_SWIMMERS} swimmers). Put each swimmer's 4 times per 50. A blank row uses the lane times above.</p>
+            <div class="rg">
+              <span></span><span class="lbl">Fly</span><span class="lbl">Back</span><span class="lbl">Breast</span><span class="lbl">Free</span>
+              ${Array.from({ length: l.swimmers }, (_, k) => `<span class="rgn" style="background:${COLORS[k]}" title="Swimmer ${k + 1}">${k + 1}</span>` + [0, 1, 2, 3].map((j) => { const a = l.swRepHolds[k]; return `<input type="text" class="mono" id="l${i}-rg${k}-${j}" inputmode="decimal" value="${a && a[j] ? fmtHold(a[j]) : ""}" placeholder="${l.repHolds.length ? fmtHold(l.repHolds[j % l.repHolds.length]) : ""}" aria-label="Swimmer ${k + 1} 50 number ${j + 1}">`; }).join("")).join("")}
             </div>
             <div class="race-row">
               <button class="btn small primary" id="l${i}-rhsave">Use these times</button>
@@ -832,6 +845,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         }
         Object.keys(l.overrides).forEach((k) => { if (+k >= l.swimmers) delete l.overrides[k]; });
         Object.keys(l.splits).forEach((k) => { if (+k >= l.swimmers) delete l.splits[k]; });
+        Object.keys(l.swRepHolds).forEach((k) => { if (+k >= l.swimmers) delete l.swRepHolds[k]; });
         save();
         if (rerender) renderCards(); else updateMeta(i);
       };
@@ -878,23 +892,35 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       };
       rhIn.addEventListener("input", showRh); showRh();
       const useRh = () => {
-        const v = parseList(rhIn.value);
-        if (!v.length || !v.every((x) => x > 0)) { rhSum.textContent = "Enter times like 29, 31, 35, 30 first."; return false; }
+        const v = rhIn.value.trim() ? parseList(rhIn.value) : [];
+        if (!v.every((x) => x > 0)) { rhSum.textContent = "Use times like 29, 31, 35, 30 for the lane."; return false; }
         if (v.length > 20) { rhSum.textContent = "20 times at most."; return false; }
+        const sw = {};
+        for (let k = 0; k < l.swimmers; k++) {
+          const raw = [0, 1, 2, 3].map((j) => $(`l${i}-rg${k}-${j}`).value.trim());
+          if (raw.every((x) => !x)) continue;
+          const t = raw.map((x, j) => x ? parseTime(x.replace(/s$/i, "")) : (v.length ? v[j % v.length] : NaN));
+          if (!t.every((x) => x > 0)) { rhSum.textContent = `Swimmer ${k + 1}: fill in all 4 times (or the lane times above).`; return false; }
+          sw[k] = t;
+        }
+        if (!v.length && !Object.keys(sw).length) { rhSum.textContent = "Enter lane times like 29, 31, 35, 30 or a swimmer's 4 times first."; return false; }
+        if (!v.length && Object.keys(sw).length < l.swimmers) { rhSum.textContent = "Fill in every swimmer's row, or enter lane times for the rest."; return false; }
         const iv = parseTime($(`l${i}-rhiv`).value.replace(/s$/i, ""));
         if (!(iv > 0)) { rhSum.textContent = "Enter an interval like 1:00."; return false; }
-        const slow = v.find((x) => x >= iv);
+        const slow = [...v, ...Object.values(sw).flat()].find((x) => x >= iv);
         if (slow) { rhSum.textContent = `${fmtHold(slow)} is as long as the ${fmt(iv)} interval, so there's no rest.`; return false; }
-        l.repHolds = v; l.interval = iv; l.mode = "repeat"; return true;
+        l.repHolds = v; l.swRepHolds = sw; l.interval = iv; l.mode = "repeat"; return true;
       };
       $(`l${i}-rhsave`).addEventListener("click", () => { if (useRh()) { save(); renderCards(); } });
+      for (let k = 0; k < l.swimmers; k++) for (let j = 0; j < 4; j++) $(`l${i}-rg${k}-${j}`).addEventListener("change", () => { if (l.mode === "repeat" && useRh()) { save(); updateMeta(i); } });
       $(`l${i}-im`).addEventListener("click", () => {
-        if (!rhIn.value.trim()) rhIn.value = "29, 31, 35, 30";
+        const anyRow = [...Array(l.swimmers).keys()].some((k) => [0, 1, 2, 3].some((j) => $(`l${i}-rg${k}-${j}`).value.trim()));
+        if (!rhIn.value.trim() && !anyRow) rhIn.value = "29, 31, 35, 30";
         if (!$(`l${i}-rhiv`).value.trim()) $(`l${i}-rhiv`).value = "1:00";
         if (!useRh()) return;
-        l.reps = 4; l.dist = 50; save(); renderCards();
+        if (!(isFinite(l.reps) && l.reps % 4 === 0)) l.reps = 4; l.dist = 50; save(); renderCards();
       });
-      $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; if (l.mode === "repeat") l.mode = "pace"; save(); renderCards(); });
+      $(`l${i}-rhclear`).addEventListener("click", () => { l.repHolds = []; l.swRepHolds = {}; if (l.mode === "repeat") l.mode = "pace"; save(); renderCards(); });
       const uwY = $(`l${i}-uwyd`), uwS = $(`l${i}-uwsp`), uwSum = $(`l${i}-uwsum`);
       const showUw = () => {
         const y = parseFloat(uwY.value), v = parseFloat(uwS.value);
@@ -933,7 +959,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       return;
     }
     const m = laneMode(l);
-    const rh = m === "repeat" ? l.repHolds || [] : [];
+    const rh = m === "repeat" ? repList(l, 0) : [];
     const avgHold = rh.length ? rh.reduce((a, b) => a + b, 0) / rh.length : l.hold;
     const yps = l.dist / avgHold;
     const per100 = (avgHold / l.dist) * 100;
@@ -1280,7 +1306,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         if (s.phase === "ready") txt = `goes in ${fmt(s.wait, true)}`;
         else if (s.phase === "swim" && s.uw !== undefined) txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · underwater ${s.uw.toFixed(1)} of ${l.uwYd} yd`;
         else if (s.phase === "swim") txt = `rep ${s.rep + 1}${isFinite(l.reps) ? "/" + l.reps : ""} · ${fmt(s.e, true)} of ${fmt(s.hold, true)}` + (s.split ? ` · 25 #${s.seg + 1}/${s.nSeg} @ ${s.split.toFixed(1)}` : ` · ${Math.floor((s.e / s.hold) * l.dist)} yd`);
-        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}` + (laneMode(l) === "repeat" && l.repHolds && l.repHolds.length ? ` · hold ${fmt(s.next, true)}` : "");
+        else if (s.phase === "rest") txt = `resting · next rep in ${fmt(s.wait, true)}` + (laneMode(l) === "repeat" && hasRep(l) ? ` · hold ${fmt(s.next, true)}` : "");
         else txt = `done · ${l.reps * l.dist} yd`;
         html += `<div><span class="dot" style="background:${COLORS[k]}"></span><span>S${k + 1}</span><span>${txt}</span></div>`;
       }
