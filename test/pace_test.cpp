@@ -2,7 +2,7 @@
 #include <cstring>
 #include "../PaceLights/pace_logic.h"
 int main(){
-  Lane L[7]; memset(L,0,sizeof(L));
+  Lane L[8]; memset(L,0,sizeof(L));
   // A: 10x100 @1:40 hold 1:10, 4 swimmers, 5s spacing; swimmer 3 override 1:15
   L[0].reps=10;L[0].dist=100;L[0].interval=100;L[0].hold=70;L[0].spacing=5;L[0].swimmers=4;L[0].overrides[2]=75;
   // B: 1x500 race splits for swimmer 1, others hold 5:30
@@ -20,8 +20,11 @@ int main(){
   L[5]=L[3]; L[5].mode=MODE_PACE;
   // G: same as B but Pace picked: splits kept but not used
   L[6]=L[1]; L[6].mode=MODE_PACE;
+  // H: same as D, swimmers 1 and 3 have their own broken IM times, swimmer 2 uses the lane list
+  L[7]=L[3]; L[7].nSwRep[0]=4; L[7].nSwRep[2]=4;
+  {float a[4]={28,30,34,29},b[4]={32,34,38,33}; for(int j=0;j<4;j++){L[7].swRep[0][j]=a[j];L[7].swRep[2][j]=b[j];}}
   L[4].reps=10;L[4].dist=25;L[4].interval=30;L[4].hold=20;L[4].spacing=5;L[4].swimmers=4;L[4].uwYd=15;L[4].uwSpeed=2.5f;L[4].overrides[1]=18;
-  for(int c=0;c<7;c++) for(int k=0;k<L[c].swimmers;k++) for(float t=-5;t<700;t+=3.7f){
+  for(int c=0;c<8;c++) for(int k=0;k<L[c].swimmers;k++) for(float t=-5;t<700;t+=3.7f){
     SwimState s=swimmerState(L[c],k,t);
     printf("%d %d %.1f %d %.3f %.3f %.3f\n",c,k,t,(int)s.phase,s.phase==SWIM?s.x:0.f,s.wait,s.end);
   }
