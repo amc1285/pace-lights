@@ -7,6 +7,7 @@
 #define MAX_SWIMMERS 10
 #define MAX_SPLITS 80            // 25s per repeat (2000 yd max)
 #define MAX_REP_HOLDS 20         // pace by repeat: one hold per repeat, then it cycles
+#define MAX_SW_REP 8             // pace by repeat: each swimmer's own list (broken 200 IM = 4)
 
 static const float POOL_YD = 25.0f;
 
@@ -29,6 +30,9 @@ struct Lane {
   // repeat 2 holds repHolds[1], ... then the list starts over. 0 entries = off.
   uint8_t nRepHolds;
   float repHolds[MAX_REP_HOLDS];
+  // Each swimmer's own pace-by-repeat list (0 entries = use the lane list).
+  uint8_t nSwRep[MAX_SWIMMERS];
+  float swRep[MAX_SWIMMERS][MAX_SW_REP];
   // Underwater kick: the light leaves the push-off wall at uwSpeed yd/s, runs
   // uwYd yards (up to 15) and goes dark at the breakout until the next send-off.
   // uwYd 0 = off. When on, it replaces the swim pace for everyone in the lane.
@@ -70,6 +74,7 @@ inline float swimmerHold(const Lane &l, int k, int r) {
     for (int j = 0; j < l.nSplits[k]; j++) s += l.splits[k][j];
     return s;
   }
+  if (l.mode == MODE_REPEAT && l.nSwRep[k] > 0) return l.swRep[k][(r < 0 ? 0 : r) % l.nSwRep[k]];
   if (l.mode == MODE_REPEAT && l.nRepHolds > 0) return l.repHolds[(r < 0 ? 0 : r) % l.nRepHolds];
   return l.overrides[k] > 0 ? l.overrides[k] : l.hold;
 }

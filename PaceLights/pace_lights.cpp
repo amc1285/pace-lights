@@ -462,6 +462,19 @@ bool applyConfig(const String &json, String &err) {
       }
       l.nRepHolds = (uint8_t)n;
     }
+    // Each swimmer's own pace by repeat: {"0": [29, 31, 35, 30], ...}
+    JsonObject srh = o["swRepHolds"];
+    for (JsonPair p : srh) {
+      int k = atoi(p.key().c_str());
+      if (k < 0 || k >= MAX_SWIMMERS) continue;
+      int n = 0;
+      for (JsonVariant v : p.value().as<JsonArray>()) {
+        if (n >= MAX_SW_REP) break;
+        float h = v.as<float>();
+        if (h > 0) l.swRep[k][n++] = h;
+      }
+      l.nSwRep[k] = (uint8_t)n;
+    }
     // Underwater kick off the push-off wall: uwYd yards (0 = off) at uwSpeed yd/s
     l.uwYd = constrain(numOr(o["uwYd"], 0), 0.0f, 15.0f);
     l.uwSpeed = constrain(numOr(o["uwSpeed"], 2.5f), 0.5f, 6.0f);
