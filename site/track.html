@@ -98,8 +98,6 @@ canvas { display: block; width: 100%; }
 .card-head input { flex: 1; font-weight: 600; }
 .strip { display: flex; gap: 4px; background: #0b0f13; border-radius: 8px; padding: 6px; min-height: 30px; }
 .strip i { flex: 1; border-radius: 3px; max-width: 34px; }
-.quick { display: flex; gap: 6px; }
-.quick input { flex: 1; }
 
 .readout { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .readout b { display: block; font-family: var(--font-display); font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
@@ -212,7 +210,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
 
   <footer>
     <p class="track-only"><b>Track:</b> tap <b>Go</b> for a countdown (red blinks at the start end of the strip, then a green flash). <b>Block start</b> runs a goal time from the blocks, speeding up like a sprinter. <b>Flying start</b>: the athlete runs the run-in (no lights) in the run-in time, the light picks them up at the start of the strip and holds the pace. <b>Jump approach</b> lights each foot strike from that athlete's step plan; the board is a dim white line.</p>
-    <p class="swim-only">Quick set: <code>10x100 @1:40 hold 1:10</code>. "@" or "on" is the interval (swim + rest), "hold" is the time for each repeat. Use <code>x</code> with no reps, or ∞ in the Reps tile, for a set that keeps going. Underwaters: <code>10x25 @:30 uw 15 at 2.5</code> runs the light 15 yards off the wall at 2.5 yd/s, then it goes dark.</p>
+    <p class="swim-only">Set each lane with the boxes: Pace (time per repeat, or a race pace like <code>5:10/500</code>), Interval (swim + rest), Distance, Reps (∞ keeps going), Swimmers and Spacing. Underwaters and pace by repeat have their own sections in each lane.</p>
     <p class="swim-only">Each lane card has a <b>Lights run</b> picker: Pace, By repeat, Race splits or Underwater. The lights run only the one you pick; the settings for the others are kept for when you switch back.</p>
     <p class="swim-only">For race pace, open "Race pace" on a lane, pick a swimmer, enter a goal time and make splits; you can edit any 25 by hand. Change one swimmer's hold under "Swimmers" to give them their own pace in a shared lane. If the phone loses Wi-Fi, the lights keep running; reconnect to "MN-PaceLights" and reopen this page.</p>
   </footer>
@@ -546,6 +544,20 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     if (s.includes(":")) { const [m, sec] = s.split(":"); return (+m || 0) * 60 + parseFloat(sec); }
     return parseFloat(s);
   };
+  // A time can also be typed as a race pace: "5:10/500" means this swimmer's 500 pace,
+  // turned into a hold for the lane's distance (350 yd -> 3:37).
+  const parseHold = (s, dist) => {
+    const m = String(s).trim().replace(/s$/i, "").match(/^(.+?)\s*\/\s*(\d+)\s*$/);
+    if (m) { const t = parseTime(m[1]), d = +m[2]; return t > 0 && d > 0 ? t * dist / d : NaN; }
+    return parseTime(String(s).trim().replace(/s$/i, ""));
+  };
+  // When the distance changes, every time keeps the same speed (a 0:31 50 becomes a 3:37 350).
+  const scaleTimes = (l, ratio, scaleHold) => {
+    if (!(ratio > 0) || ratio === 1) return;
+    if (scaleHold) l.hold *= ratio;
+    Object.keys(l.overrides).forEach((k) => { l.overrides[k] *= ratio; });
+    if (Array.isArray(l.repHolds)) l.repHolds = l.repHolds.map((v) => v * ratio);
+  };
   const fmt = (sec, tenths) => {
     if (!isFinite(sec)) return "∞";
     const neg = sec < 0; sec = Math.abs(sec);
@@ -702,7 +714,6 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
   const lanesEl = $("lanes");
   const repsText = (r) => (isFinite(r) ? String(r) : "∞");
   const fmtHold = (v) => (v < 60 ? (v % 1 ? v.toFixed(1) : String(v)) : fmt(v, v % 1 !== 0));
-  const setText = (l) => uwOn(l) ? `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} uw ${l.uwYd} at ${l.uwSpeed}` : `${isFinite(l.reps) ? l.reps : ""}x${l.dist} @${fmt(l.interval)} hold ${laneMode(l) === "repeat" && l.repHolds && l.repHolds.length ? l.repHolds.map(fmtHold).join(",") : fmt(l.hold, l.hold % 1 !== 0)}`;
 
   function renderCards() {
     lanesEl.innerHTML = "";
@@ -724,12 +735,8 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
           <span class="meta">${MODE_HELP[m]}</span></div>
         <div class="strip" aria-hidden="true">${Array.from({ length: l.swimmers }, (_, k) => `<i style="background:${COLORS[k]}"></i>`).join("")}</div>
         <div class="readout" id="l${i}-readout"></div>
-        <div class="quick">
-          <input type="text" class="mono" id="l${i}-quick" value="${setText(l)}" aria-label="Lane ${i + 1} set">
-          <button class="btn small" id="l${i}-apply">Apply</button>
-        </div>
         <div class="tiles">
-          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${uwOn(l) ? l.uwSpeed + " yd/s" : byRep ? "varies" : fmtShort(l.hold)}"${uwOn(l) || byRep ? " disabled" : ""}><small>${uwOn(l) ? "underwater, " + l.uwYd + " yd" : byRep ? "using pace by repeat" : "hold time per repeat"}</small></label>
+          <label class="tile"><span class="lbl">Pace</span><input type="text" id="l${i}-hold" value="${uwOn(l) ? l.uwSpeed + " yd/s" : byRep ? "varies" : fmtShort(l.hold)}"${uwOn(l) || byRep ? " disabled" : ""}><small>${uwOn(l) ? "underwater, " + l.uwYd + " yd" : byRep ? "using pace by repeat" : "time per repeat or 5:10/500"}</small></label>
           <label class="tile"><span class="lbl">Interval</span><input type="text" id="l${i}-interval" value="${fmtShort(l.interval)}"><small>swim + rest</small></label>
           <label class="tile"><span class="lbl">Distance</span><input type="text" id="l${i}-dist" inputmode="numeric" value="${l.dist}"><small>yards per repeat</small></label>
           <label class="tile"><span class="lbl">Reps</span><input type="text" id="l${i}-reps" value="${repsText(l.reps)}"><small>rounds (∞ = keeps going)</small></label>
@@ -738,6 +745,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         </div>
         <details class="swimmers"${m === "pace" && Object.keys(l.overrides).length ? " open" : ""}>
           <summary>Swimmers: custom pace per swimmer</summary>
+          <p class="meta" style="margin:4px 0 8px">Each box is that swimmer's time for this repeat (${l.dist} yd). Or type a race pace like <b>5:10/500</b>. Times keep the same speed when you change the distance.</p>
           <div class="sw-list">${swRows}</div>
         </details>
         <details class="swimmers"${m === "uw" ? " open" : ""}>
@@ -805,9 +813,12 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       lanesEl.appendChild(c);
 
       const upd = (rerender) => {
-        const hold = parseTime($(`l${i}-hold`).value.replace(/s$/i, ""));
-        const iv = parseTime($(`l${i}-interval`).value.replace(/s$/i, ""));
         const dist = parseInt($(`l${i}-dist`).value);
+        const oldDist = l.dist, newDist = dist > 0 ? dist : oldDist;
+        const hEl = $(`l${i}-hold`), holdTyped = hEl.value !== hEl.defaultValue;
+        if (newDist !== oldDist) scaleTimes(l, newDist / oldDist, !holdTyped);
+        const hold = holdTyped ? parseHold(hEl.value, newDist) : NaN;
+        const iv = parseTime($(`l${i}-interval`).value.replace(/s$/i, ""));
         const rv = $(`l${i}-reps`).value.trim();
         const reps = rv === "∞" || rv === "" || /inf/i.test(rv) ? Infinity : parseInt(rv);
         const sw = parseInt($(`l${i}-swimmers`).value);
@@ -820,13 +831,14 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         if (sp >= 0) l.spacing = sp;
         for (let k = 0; k < l.swimmers; k++) {
           const el = $(`l${i}-sw${k}`); if (!el) continue;
-          const v = parseTime(el.value);
+          if (el.value === el.defaultValue && el.value !== "") continue;   // unchanged (already scaled above)
+          const v = parseHold(el.value, l.dist);
           if (v > 0) l.overrides[k] = v; else delete l.overrides[k];
         }
         Object.keys(l.overrides).forEach((k) => { if (+k >= l.swimmers) delete l.overrides[k]; });
         Object.keys(l.splits).forEach((k) => { if (+k >= l.swimmers) delete l.splits[k]; });
         save();
-        if (rerender) renderCards(); else { $(`l${i}-quick`).value = setText(l); updateMeta(i); }
+        if (rerender) renderCards(); else updateMeta(i);
       };
       ["hold", "interval", "dist", "reps", "spacing"].forEach((k) => $(`l${i}-${k}`).addEventListener("change", () => upd(true)));
       $(`l${i}-swimmers`).addEventListener("change", () => upd(true));
@@ -905,22 +917,6 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
         l.uwYd = y; l.uwSpeed = v; l.interval = iv; l.mode = "uw"; save(); renderCards();
       });
       $(`l${i}-uwoff`).addEventListener("click", () => { l.mode = "pace"; save(); renderCards(); });
-      const apply = () => {
-        const s = $(`l${i}-quick`).value;
-        const rx = s.match(/(\d*)\s*[x×]\s*(\d+)/i);
-        const iv = s.match(/(?:@|\bon)\s*(\d*:\d{1,2}(?:\.\d)?|\d+)/i);
-        const hd = s.match(/(?:hold|pace)\s*(\d*:\d{1,2}(?:\.\d)?|\d+(?:\.\d)?)/i);
-        const hl = s.match(/(?:hold|pace)\s*((?:\d*:?\d+(?:\.\d)?\s*,\s*)+\d*:?\d+(?:\.\d)?)/i);
-        if (rx) { l.reps = rx[1] ? parseInt(rx[1]) : Infinity; l.dist = parseInt(rx[2]); }
-        if (iv) l.interval = parseTime(iv[1]);
-        const uw = s.match(/\b(?:uw|underwaters?)\s*(\d+(?:\.\d+)?)\s*(?:yd|y|yards)?\s*(?:at|@)\s*(\d+(?:\.\d+)?)/i);
-        if (uw && +uw[1] > 0 && +uw[2] >= 0.5) { l.uwYd = Math.min(15, +uw[1]); l.uwSpeed = Math.min(6, +uw[2]); l.mode = "uw"; }
-        else if (hl) { l.repHolds = hl[1].split(",").map((v) => parseTime(v)).filter((v) => v > 0).slice(0, 20); l.mode = "repeat"; }
-        else if (hd) { l.hold = parseTime(hd[1]); l.mode = "pace"; }
-        save(); renderCards();
-      };
-      $(`l${i}-apply`).addEventListener("click", apply);
-      $(`l${i}-quick`).addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
       updateMeta(i);
     });
   }
