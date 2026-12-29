@@ -81,7 +81,7 @@ enum : uint8_t { BOARD_GLEDOPTO = 0, BOARD_CHIP = 1 };
 uint8_t board = BOARD_GLEDOPTO;
 bool relayHigh = true;           // tested on a real GL-C-618WL: outputs powered when GPIO18 is high
 uint8_t regBoard = 255;
-int maxLanes() { return board == BOARD_GLEDOPTO ? 4 : MAX_LANES; }
+int maxLanes() { return 2; }   // two strips, two lanes (each gets the biggest LED buffer)
 String configJson;               // last saved config, served back to the page
 // Track mode: lane 1's strip lies along a track or runway (meters). See Track in pace_logic.h.
 bool trackOn = false;
