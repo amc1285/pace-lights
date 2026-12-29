@@ -13,7 +13,9 @@
 #include <DNSServer.h>
 #include <LittleFS.h>
 #include <ArduinoJson.h>
-#include <FastLED.h>
+#include <FastLED.h>       // colors and math only; LED data goes out through our own RMT driver below
+#include "driver/rmt_tx.h"
+#include "esp_system.h"
 #include <ESP_I2S.h>   // Gledopto's built-in PDM microphone (party mode)
 // Bluetooth is off: Wi-Fi only (join MN-PaceLights, open http://192.168.4.1).
 // To try Bluetooth again later, uncomment these lines.
@@ -92,6 +94,60 @@ CRGB *leds[MAX_LANES] = {nullptr};
 uint8_t regLanes = 0;
 uint16_t regLeds[MAX_LANES];
 const uint8_t LANE_PINS[MAX_LANES] = {PIN_L1, PIN_L2, PIN_L3, PIN_L4, PIN_L5, PIN_L6};
+const uint8_t GL_PINS[4] = {GL_L1, GL_L2, GL_L3, GL_L4};
+
+// ---------- LED output ----------
+// Each lane gets its own RMT channel with as much buffer memory as the chip
+// allows (2 lanes: 256 bits each), so Wi-Fi interrupts can't starve the
+// refill and scramble the data. All lanes send at the same time.
+struct LedOut { rmt_channel_handle_t ch; rmt_encoder_handle_t enc; uint8_t *buf; uint16_t n; };
+LedOut ledOut[MAX_LANES] = {};
+int ledOuts = 0;
+
+bool ledOutAdd(int i, int pin, uint16_t n, int lanes) {
+  size_t mem = lanes <= 2 ? 256 : lanes <= 4 ? 128 : 64;
+  LedOut &o = ledOut[i];
+  o.buf = (uint8_t *)calloc(n, 3);
+  if (!o.buf) return false;
+  o.n = n;
+  rmt_bytes_encoder_config_t ec = {};
+  // 10 MHz ticks: 0 = 0.3 us high, 0.9 us low; 1 = 0.8 us high, 0.4 us low (WS2812B/WS2815)
+  ec.bit0.duration0 = 3; ec.bit0.level0 = 1; ec.bit0.duration1 = 9; ec.bit0.level1 = 0;
+  ec.bit1.duration0 = 8; ec.bit1.level0 = 1; ec.bit1.duration1 = 4; ec.bit1.level1 = 0;
+  ec.flags.msb_first = 1;
+  if (rmt_new_bytes_encoder(&ec, &o.enc) != ESP_OK) return false;
+  rmt_tx_channel_config_t cc = {};
+  cc.gpio_num = (gpio_num_t)pin;
+  cc.clk_src = RMT_CLK_SRC_DEFAULT;
+  cc.resolution_hz = 10000000;
+  cc.trans_queue_depth = 1;
+  for (; mem >= 64; mem /= 2) {
+    cc.mem_block_symbols = mem;
+    if (rmt_new_tx_channel(&cc, &o.ch) == ESP_OK) break;
+    o.ch = nullptr;
+  }
+  if (!o.ch) return false;
+  rmt_enable(o.ch);
+  Serial.printf("Lane %d: GPIO %d, %u LEDs, %u-bit buffer\n", i + 1, pin, n, (unsigned)mem);
+  return true;
+}
+
+void ledShow() {
+  rmt_transmit_config_t tc = {};
+  uint16_t scale = (uint16_t)brightness + 1;
+  for (int i = 0; i < ledOuts; i++) {
+    LedOut &o = ledOut[i];
+    if (!o.ch || !leds[i]) continue;
+    uint8_t *b = o.buf;
+    for (uint16_t j = 0; j < o.n; j++) {
+      const CRGB &c = leds[i][j];
+      *b++ = (c.r * scale) >> 8; *b++ = (c.g * scale) >> 8; *b++ = (c.b * scale) >> 8;
+    }
+    rmt_transmit(o.ch, o.enc, o.buf, (size_t)o.n * 3, &tc);
+  }
+  for (int i = 0; i < ledOuts; i++) if (ledOut[i].ch) rmt_tx_wait_all_done(ledOut[i].ch, 200);
+  delayMicroseconds(300);   // latch (WS2815 needs 280 us of low)
+}
 
 uint16_t nLeds(int lane) { return laneLeds[lane] ? laneLeds[lane] : ledsPerLane; }
 
@@ -527,7 +583,6 @@ bool applyConfig(const String &json, String &err) {
     }
     if (trackOn != wasTrack && !running) tBase = leadIn();
   }
-  FastLED.setBrightness(brightness);
   if (cfgLock) xSemaphoreTake(cfgLock, portMAX_DELAY);
   configJson = json;
   if (cfgLock) xSemaphoreGive(cfgLock);
@@ -565,6 +620,19 @@ void sendJson(const String &s, int code) {
   server.send(code, "application/json", s);
 }
 
+// Why the board last started: shows on the page so a power dip (brownout)
+// can be told apart from a crash.
+const char *resetWhy() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_BROWNOUT: return "power dip";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "froze";
+    case ESP_RST_SW: return "settings restart";
+    default: return "other";
+  }
+}
+
 String stateJson() {
   String s = "{\"t\":";
   s += String(clockNow(), 3);
@@ -578,7 +646,11 @@ String stateJson() {
   s += micOn ? "true" : "false";
   s += ",\"track\":";
   s += trackOn ? "true" : "false";
-  s += ",\"device\":true}";
+  s += ",\"up\":";
+  s += String(millis() / 1000);
+  s += ",\"reset\":\"";
+  s += resetWhy();
+  s += "\",\"device\":true}";
   return s;
 }
 
@@ -823,29 +895,18 @@ void setup() {
   if (board == BOARD_GLEDOPTO) {
     pinMode(GL_RELAY, OUTPUT);
     digitalWrite(GL_RELAY, relayHigh ? HIGH : LOW);   // power on to the strips
-    for (int i = 0; i < numLanes; i++) switch (i) {
-      case 0: FastLED.addLeds<WS2812B, GL_L1, RGB>(leds[0], regLeds[0]); break;
-      case 1: FastLED.addLeds<WS2812B, GL_L2, RGB>(leds[1], regLeds[1]); break;
-      case 2: FastLED.addLeds<WS2812B, GL_L3, RGB>(leds[2], regLeds[2]); break;
-      case 3: FastLED.addLeds<WS2812B, GL_L4, RGB>(leds[3], regLeds[3]); break;
-    }
-  } else for (int i = 0; i < MAX_LANES; i++) {
+  } else for (int i = numLanes; i < MAX_LANES; i++) {
     // unused lanes' pins are held low so the level shifter's inputs don't float
-    if (i >= numLanes) { pinMode(LANE_PINS[i], OUTPUT); digitalWrite(LANE_PINS[i], LOW); continue; }
-    switch (i) {
-      case 0: FastLED.addLeds<WS2812B, PIN_L1, RGB>(leds[0], regLeds[0]); break;
-      case 1: FastLED.addLeds<WS2812B, PIN_L2, RGB>(leds[1], regLeds[1]); break;
-      case 2: FastLED.addLeds<WS2812B, PIN_L3, RGB>(leds[2], regLeds[2]); break;
-      case 3: FastLED.addLeds<WS2812B, PIN_L4, RGB>(leds[3], regLeds[3]); break;
-      case 4: FastLED.addLeds<WS2812B, PIN_L5, RGB>(leds[4], regLeds[4]); break;
-      case 5: FastLED.addLeds<WS2812B, PIN_L6, RGB>(leds[5], regLeds[5]); break;
-    }
+    pinMode(LANE_PINS[i], OUTPUT); digitalWrite(LANE_PINS[i], LOW);
   }
+  for (int i = 0; i < numLanes; i++) {
+    int pin = board == BOARD_GLEDOPTO ? GL_PINS[i] : LANE_PINS[i];
+    if (!ledOutAdd(i, pin, regLeds[i], numLanes)) { Serial.printf("Lane %d: no LED output\n", i + 1); numLanes = i; break; }
+  }
+  ledOuts = numLanes;
   regLanes = numLanes;
   regBoard = board;
-  FastLED.setBrightness(brightness);
-  FastLED.setMaxRefreshRate(60);
-  FastLED.clear(true);
+  ledShow();
   Serial.printf("Free memory: %u bytes (largest block %u)\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   Serial.printf("Pace lights ready. Wi-Fi: %s  Page: http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 #ifdef WOKWI_DEMO
@@ -880,7 +941,7 @@ void loop() {
     float t = clockNow();
     for (int i = 0; i < numLanes && i < regLanes; i++) drawLane(i, t);
   }
-  FastLED.show();
+  ledShow();
 #ifdef WOKWI_DEMO
   demoReport();
 #endif
