@@ -68,6 +68,7 @@ header { display: flex; flex-wrap: wrap; align-items: end; justify-content: spac
 h1 { font-family: var(--font-display); font-weight: 700; font-size: 2.1rem; letter-spacing: .01em; margin: 0; line-height: 1; text-wrap: balance; }
 .sub { color: var(--muted); margin: 6px 0 0; max-width: 64ch; }
 .clock { font-family: var(--font-display); font-weight: 700; font-size: 3.2rem; line-height: .9; font-variant-numeric: tabular-nums; text-align: right; }
+.clock .leave { display: block; font-size: 1.9rem; }
 .clock small { display: block; font-family: var(--font-body); font-weight: 500; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 
 .bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: end; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
@@ -147,7 +148,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       <h1>Pace Lights Control</h1>
       <p class="sub"><span class="conn" id="conn">Connecting…</span><button class="btn small" id="bleBtn" hidden>Connect by Bluetooth</button>  Changes save to the lights as you make them. <span class="swim-only">The pool view below mirrors what the lights in the water are showing.</span><span class="track-only">The track view below mirrors what the lights are showing.</span></p>
     </div>
-    <div class="clock"><small>Pace clock</small><span id="clock">-0:05</span></div>
+    <div class="clock"><small>Pace clock</small><span id="clock">-0:05</span><small class="swim-only" id="leaveLbl" style="margin-top:6px">Lane 1 · S1 leave</small><span class="leave swim-only" id="leave">-0:05</span></div>
   </header>
 
   <div class="bar">
@@ -651,7 +652,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
   const $ = (id) => document.getElementById(id);
   const laneSel = $("laneCount"), playBtn = $("play");
   // The Gledopto board has 4 outputs; the chip board has 6.
-  const maxLanes = () => (state.board === "chip" ? MAX_LANES : 4);
+  const maxLanes = () => 2;   // two strips, two lanes
   const fillLaneSel = () => {
     laneSel.innerHTML = "";
     for (let i = 1; i <= maxLanes(); i++) laneSel.add(new Option(i + (i === 1 ? " lane" : " lanes"), i));
@@ -1318,6 +1319,13 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       el.innerHTML = html;
     });
     $("clock").textContent = fmt(t);
+    // Leave clock: time since lane 1's first swimmer last left, back to 0:00 every send-off.
+    const l0 = state.lanes[0];
+    if (l0) {
+      const te = t - (l0.delay || 0), r = Math.floor(te / l0.interval);
+      $("leave").textContent = te < 0 ? fmt(te) : isFinite(l0.reps) && r >= l0.reps ? "done" : fmt(te - r * l0.interval);
+      $("leaveLbl").textContent = `${state.lanes.length > 1 ? "Lane 1 · " : ""}S1 leave · ${fmt(l0.interval)}`;
+    }
   }
 
   function frame(now) {
