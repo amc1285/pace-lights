@@ -530,7 +530,8 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
     playing = r.running;
     const pb = document.getElementById("play");
     if (pb) pb.textContent = isTrack() ? (r.running ? "Stop" : "Go") : r.running ? "Pause" : (r.t > LEAD_IN ? "Resume" : "Start");
-    setConn(true, r.testing ? "Wiring test running" : r.fun === 1 ? "Party lights on" : r.fun === 2 ? (r.mic ? "Music lights: following the music" : "Music lights (no mic on this board, pulsing on its own)") : "Connected to lights");
+    const why = r.reset && r.reset !== "power on" && r.reset !== "settings restart" && r.up < 900 ? ` · restarted ${Math.max(1, Math.round(r.up / 60))} min ago (${r.reset})` : "";
+    setConn(true, (r.testing ? "Wiring test running" : r.fun === 1 ? "Party lights on" : r.fun === 2 ? (r.mic ? "Music lights: following the music" : "Music lights (no mic on this board, pulsing on its own)") : "Connected to lights") + why);
     const fun = r.fun || 0;   // 0 off, 1 party lights, 2 music lights
     const pt = document.getElementById("party"), mu = document.getElementById("music");
     if (pt) { pt.textContent = fun === 1 ? "Stop party lights" : "Party lights"; pt.classList.toggle("primary", fun === 1); }
