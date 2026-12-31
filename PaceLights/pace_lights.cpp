@@ -56,6 +56,7 @@ const char *AP_SSID = "MN-PaceLights";
 const char *AP_PASS = PACE_AP_PASS;
 const float LEAD_IN = -5.0f;          // clock starts at -0:05
 const char *CONFIG_PATH = "/config.json";
+const char *RACES_PATH = "/races.json";   // saved meet races for Race splits
 
 // Same swimmer colors as the control page
 const CRGB SWIMMER_COLORS[MAX_SWIMMERS] = {
@@ -820,6 +821,24 @@ void setupRoutes() {
     saveConfig(body);
     sendJson(restart ? "{\"ok\":true,\"restart\":true}" : "{\"ok\":true}", 200);
     if (restart) { delay(300); ESP.restart(); }
+  });
+  // Saved races: the page keeps the whole list (name, distance, 25 splits) in one file.
+  server.on("/api/races", HTTP_GET, []() {
+    File f = LittleFS.open(RACES_PATH, "r");
+    if (!f) { sendJson("[]", 200); return; }
+    server.streamFile(f, "application/json");
+    f.close();
+  });
+  server.on("/api/races", HTTP_POST, []() {
+    String body = server.arg("plain");
+    if (body.length() > 48000) { sendJson("{\"error\":\"too many races\"}", 400); return; }
+    JsonDocument doc;
+    if (deserializeJson(doc, body) || !doc.is<JsonArray>()) { sendJson("{\"error\":\"bad race list\"}", 400); return; }
+    File f = LittleFS.open(RACES_PATH, "w");
+    if (!f) { sendJson("{\"error\":\"storage full\"}", 500); return; }
+    f.print(body);
+    f.close();
+    sendJson("{\"ok\":true}", 200);
   });
   server.on("/api/start", HTTP_POST, []() { doCommand("start"); sendJson(stateJson(), 200); });
   server.on("/api/pause", HTTP_POST, []() { doCommand("pause"); sendJson(stateJson(), 200); });
