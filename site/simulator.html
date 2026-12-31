@@ -472,6 +472,22 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       return bleStateRead();
     });
   };
+  // ---------- saved races ----------
+  // Real meet races (name + a split for each 25), kept on the controller so every phone sees them.
+  // Without the lights (simulator), they're kept in this browser.
+  let races = [];
+  const raceLocal = () => { try { return JSON.parse(localStorage.getItem("paceLightsRaces") || "[]"); } catch (e) { return []; } };
+  async function loadRaces() {
+    try { const r = device ? await httpApi("/api/races") : raceLocal(); races = Array.isArray(r) ? r : []; }
+    catch (e) { races = raceLocal(); }
+    renderCards();
+  }
+  async function storeRaces() {
+    races.sort((a, b) => a.d - b.d || a.n.localeCompare(b.n));
+    if (device) { const r = await httpApi("/api/races", JSON.stringify(races)); if (r && r.error) throw new Error(r.error); }
+    else { try { localStorage.setItem("paceLightsRaces", JSON.stringify(races)); } catch (e) {} }
+  }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   async function bleAttach(dev) {
     const srv = await dev.gatt.connect();
     const svc = await srv.getPrimaryService(BLE.svc);
@@ -813,12 +829,21 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
               </select></label>
               <button class="btn small" id="l${i}-gen">Make splits</button>
             </div>
+            <div class="race-row">
+              <label class="field" style="flex:1"><span class="lbl">Saved races (${l.dist} yd)</span><select id="l${i}-saved">${(() => { const m = races.map((r, j) => [r, j]).filter(([r]) => r.d === l.dist); return m.length ? m.map(([r, j]) => `<option value="${j}">${esc(r.n)} · ${fmt(r.s.reduce((a, b) => a + b, 0), true)}</option>`).join("") : `<option value="">No saved ${l.dist}s yet</option>`; })()}</select></label>
+              <button class="btn small primary" id="l${i}-rload">Use for swimmer</button>
+              <button class="btn small" id="l${i}-rdel">Delete</button>
+            </div>
             <label class="field"><span class="lbl">Splits per 25 (seconds, comma separated)</span>
               <textarea id="l${i}-splits" class="mono" rows="3"></textarea></label>
             <div class="race-row">
               <button class="btn small primary" id="l${i}-ssave">Use these splits</button>
               <button class="btn small" id="l${i}-sclear">Clear splits</button>
               <span class="meta" id="l${i}-ssum"></span>
+            </div>
+            <div class="race-row">
+              <label class="field" style="flex:1"><span class="lbl">Save these splits as a race</span><input type="text" id="l${i}-rname" maxlength="40" placeholder="Jake 200 Free 1:48.2 Sectionals"></label>
+              <button class="btn small" id="l${i}-rsave">Save race</button>
             </div>
           </div>
         </details>
@@ -889,6 +914,32 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       });
       $(`l${i}-sclear`).addEventListener("click", () => { const k = rsw.value; delete l.splits[k]; if (!Object.keys(l.splits).length && l.mode === "race") l.mode = "pace"; save(); renderCards(); $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change")); });
       loadSw();
+      const savedSel = $(`l${i}-saved`);
+      $(`l${i}-rload`).addEventListener("click", () => {
+        const r = races[savedSel.value];
+        if (!r) { ssum.textContent = `No saved ${l.dist}-yard race to use.`; return; }
+        const k = rsw.value; l.splits[k] = r.s.slice(); l.mode = "race"; save(); renderCards();
+        $(`l${i}-rsw`).value = k; $(`l${i}-rsw`).dispatchEvent(new Event("change"));
+        $(`l${i}-ssum`).textContent = `Swimmer ${+k + 1} is on ${r.n}. ` + $(`l${i}-ssum`).textContent;
+      });
+      $(`l${i}-rdel`).addEventListener("click", async () => {
+        const j = savedSel.value; if (j === "" || !races[j]) return;
+        const gone = races.splice(+j, 1)[0];
+        try { await storeRaces(); renderCards(); $(`l${i}-ssum`).textContent = `Deleted ${gone.n}.`; }
+        catch (e) { races.splice(+j, 0, gone); ssum.textContent = "Couldn't delete: " + e.message; }
+      });
+      $(`l${i}-rsave`).addEventListener("click", async () => {
+        const sp = parseSplits(), name = $(`l${i}-rname`).value.trim();
+        if (!name) { ssum.textContent = "Type a name for the race first, like Jake 200 Free 1:48.2."; return; }
+        if (sp.length !== nSeg || !sp.every((v) => v > 0)) { ssum.textContent = `Need exactly ${nSeg} splits for a ${l.dist}; you have ${sp.length}.`; return; }
+        if (races.length >= 200) { ssum.textContent = "200 saved races is the limit. Delete some first."; return; }
+        const old = races.findIndex((r) => r.n === name && r.d === l.dist);
+        const entry = { n: name, d: l.dist, s: sp.map((v) => Math.round(v * 100) / 100) };
+        const prev = old >= 0 ? races[old] : null;
+        if (old >= 0) races[old] = entry; else races.push(entry);
+        try { await storeRaces(); renderCards(); $(`l${i}-ssum`).textContent = `Saved ${name}.`; }
+        catch (e) { if (prev) races[old] = prev; else races.pop(); ssum.textContent = "Couldn't save: " + e.message; }
+      });
       const rhIn = $(`l${i}-rh`), rhSum = $(`l${i}-rhsum`);
       const parseList = (txt) => txt.split(/[\s,]+/).filter(Boolean).map((v) => parseTime(v));
       const showRh = () => {
@@ -1354,7 +1405,7 @@ body.track .swim-only, body:not(.track) .track-only { display: none !important; 
       if (device) save();
     }
   }
-  loadFromDevice().catch(() => setConn(false, "Simulator"));
+  loadFromDevice().catch(() => setConn(false, "Simulator")).finally(loadRaces);
   setInterval(poll, 1000);
   // Bluetooth works where the page is https (the installed app), in Chrome on Android, Windows, Mac and Chromebook.
   if (false) {
